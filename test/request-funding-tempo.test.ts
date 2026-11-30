@@ -465,6 +465,41 @@ describe("Tempo DEX funding", () => {
     expect(credentialContexts).toEqual([{ autoSwap: false }]);
   });
 
+  it("signs one payment when the server answers it with another 402", async () => {
+    await wallet();
+    balances.set(usdcE, 10_000n).set(ousd, 5_000_000n);
+    const header = (id: string) =>
+      Challenge.serialize(
+        Challenge.from({
+          id,
+          realm: "local",
+          method: "tempo",
+          intent: "charge",
+          request: {
+            amount: "10000",
+            currency: usdcE,
+            recipient: "0x0000000000000000000000000000000000000001",
+            methodDetails: { chainId: 4217 },
+          },
+        }),
+      );
+    let paid = 0;
+    // Every request gets a 402, a paid one with a new challenge, as a server rejecting it would.
+    const server = createServer((req, res) => {
+      if (req.headers.authorization) paid++;
+      res.writeHead(402, { "www-authenticate": header("funding-" + paid) }).end("Payment Required");
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No address");
+
+    await run([], "http://127.0.0.1:" + address.port + "/").catch(() => undefined);
+
+    expect(paid).toBe(1);
+    expect(credentialContexts).toHaveLength(1);
+  });
+
   it("leaves a machine-enabled charge to MACH when the wallet holds enough of it", async () => {
     // The SDK pays with MACH first, so swapping OUSD for the advertised token would be wasted, and
     // refusing for lack of stablecoins would block a payable charge.

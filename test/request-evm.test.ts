@@ -207,6 +207,8 @@ async function service(offers: {
   mpp?: string[];
   /** Headers the paid response carries, such as a settlement receipt. */
   settled?: Record<string, string>;
+  /** Answer a paid request with the same 402 again, as a server rejecting the payment would. */
+  rejectPaid?: boolean;
 }) {
   const paid: { header: string; value: string }[] = [];
   let origin = "";
@@ -219,8 +221,10 @@ async function service(offers: {
           ? { header: "payment-signature", value: signature }
           : { header: "authorization", value: authorization as string },
       );
-      res.writeHead(200, offers.settled).end("paid");
-      return;
+      if (!offers.rejectPaid) {
+        res.writeHead(200, offers.settled).end("paid");
+        return;
+      }
     }
     const headers: Record<string, string> = {};
     if (offers.mpp?.length) headers["www-authenticate"] = offers.mpp.join(", ");
@@ -370,6 +374,21 @@ describe("EVM offers", () => {
       value: "100000",
     });
   });
+
+  it.each([
+    { name: "an x402 charge", offers: { x402: [x402Accept()] } },
+    { name: "a native MPP evm charge", offers: { mpp: [evmOffer()] } },
+  ])(
+    "signs one payment for $name when the server answers it with another 402",
+    async ({ offers }) => {
+      fund(baseUsdc, await remotePayerAddress(), 100_000n);
+      const endpoint = await service({ ...offers, rejectPaid: true });
+
+      await run([], endpoint.url).catch(() => undefined);
+
+      expect(endpoint.paid).toHaveLength(1);
+    },
+  );
 
   it("refuses an unfunded remote payer before signing, naming its address", async () => {
     const payer = await remotePayerAddress();
