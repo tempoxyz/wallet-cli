@@ -310,16 +310,15 @@ export async function sourceBalances(network: Network, source: Address) {
 
 /**
  * The source tokens worth quoting for a destination shortfall of `needed`: any, when the payer
- * already holds the USDC and nothing is bridged; otherwise those covering a rough lower bound on
- * any route's input, the output plus 1%.
+ * already holds the USDC and nothing is bridged; otherwise those holding at least the output,
+ * which every route's input covers. Each route's quote then decides whether the fees fit.
  */
 export function bridgeableSources<entry extends { balance: bigint }>(
   balances: readonly entry[],
   needed: bigint,
 ) {
   if (needed === 0n) return [...balances];
-  const floor = needed + needed / 100n;
-  return balances.filter((entry) => entry.balance >= floor);
+  return balances.filter((entry) => entry.balance >= needed);
 }
 
 /**

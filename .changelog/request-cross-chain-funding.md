@@ -2,7 +2,7 @@
 tempo-request: minor
 ---
 
-With `--funding auto` (or `TEMPO_EXPERIMENTAL_CROSS_CHAIN=1`), `tempo request` funds an EVM offer the remote payer cannot fully cover. It bridges exactly the shortfall to USDC on the offer's chain, from USDC.e or OUSD on Tempo, whichever the wallet holds enough of, through the cheaper quoted route, then pays.
+With `--funding auto` (or `TEMPO_EXPERIMENTAL_CROSS_CHAIN=1`), `tempo request` funds an EVM offer the remote payer cannot fully cover. It bridges exactly the shortfall to USDC on the offer's chain, from USDC.e or OUSD on Tempo, whichever the wallet holds enough of (at least the shortfall, with each route's quote deciding whether its fees fit), through the cheaper quoted route, then pays.
 
 - **Routes:**
   - Relay, by contract deposit into Relay's pinned v2 depository: an `approve` and `depositErc20`, validated and re-encoded before signing.

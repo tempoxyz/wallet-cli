@@ -1062,7 +1062,7 @@ describe("an EVM charge's funding", () => {
   it("funds from a later source token when the first cannot cover the bridge's quote", async () => {
     const relay = await relayStub();
     await remotePayerAddress();
-    // USDC.e clears the 1% floor on the 0.1 USDC shortfall, but not the stub's 0.3% + 0.001 quote.
+    // USDC.e holds the 0.1 USDC shortfall, but not the stub's 0.3% + 0.001 quote.
     fund(usdce, wallet(), 101_100n);
     fund(ousd, wallet(), 1_000_000n);
     const { endpoint, options, offer } = await evmOffer(["--funding", "auto"]);

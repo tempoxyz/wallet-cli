@@ -2,6 +2,7 @@ import { Funder } from "machine-fetch";
 import type { CrossChain } from "machine-fetch/cross-chain";
 import { describe, expect, it } from "vitest";
 
+import { bridgeableSources } from "../src/request/cross-chain.js";
 import { quoteCost, quoteRoutes } from "../src/request/cross-chain-quote.js";
 
 const ousd = "0x20c0000000000000000000006a37DA5C996874BE";
@@ -186,5 +187,19 @@ describe("quoteRoutes", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ amountOut: 100_000n, operationId: "dry-run" });
     expect(seen[0]!.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("bridgeableSources", () => {
+  it("quotes a source holding the output, however small the bridge's fee may be", () => {
+    // A route charging 0.51% fits a 1_006_000 balance for a 1_000_000 shortfall; only the quote
+    // can tell, so the source is kept for it.
+    const balances = [
+      { asset: ousd, balance: 999_999n },
+      { asset: usdc, balance: 1_006_000n },
+    ];
+
+    expect(bridgeableSources(balances, 1_000_000n)).toEqual([balances[1]]);
+    expect(bridgeableSources(balances, 0n)).toEqual(balances);
   });
 });
