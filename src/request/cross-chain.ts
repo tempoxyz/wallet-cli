@@ -265,8 +265,10 @@ export function operationRoute(operation: CrossChain.Operation, network: Network
 
 /**
  * How `operation` stands with its route, without quoting or submitting: a `completed` status
- * counts only once machine-fetch's `recover` confirms the delivery on the destination chain within
- * `seconds`, and is `pending` until then. Rejects when the route cannot report.
+ * counts only once machine-fetch's `recover` confirms, within `seconds`, that the destination
+ * transactions the route names transferred the output to the payer, and is `pending` until then.
+ * The payer's balance is no evidence here, since USDC it already held would cover the output
+ * without any delivery. Rejects when the route cannot report.
  */
 export async function operationStatus(
   { route, destination }: NonNullable<ReturnType<typeof operationRoute>>,
@@ -281,6 +283,7 @@ export async function operationStatus(
     routes: [route],
     operations: FileStore.create({ directory: operationsDirectory() }),
     ...deliveryReaders(destination),
+    balance: () => 0n,
     pollIntervalMs: 500,
   });
   return funder
