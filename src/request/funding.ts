@@ -1,5 +1,4 @@
 import type { Funder, Payment } from "machine-fetch";
-import { MppxFetch } from "machine-fetch/mppx";
 import type { Challenge } from "mppx";
 
 import { type Address, erc20Abi, formatUnits } from "viem";
@@ -12,6 +11,7 @@ import {
   planAndFund,
   planCharge,
 } from "../payment/funding.js";
+import { requirement as paymentRequirement } from "../payment/requirement.js";
 import { tempoFunding } from "../payment/tempo-funding.js";
 import { createTempoPublicClient } from "../shared/network.js";
 import { knownToken } from "../shared/tokens.js";
@@ -112,7 +112,7 @@ function chargeFunding(challenge: Challenge.Challenge, options: RequestOptions) 
   };
   let requirement: Payment.Requirement | undefined;
   try {
-    requirement = MppxFetch.requirement(challenge);
+    requirement = paymentRequirement(challenge);
   } catch {
     // planCharge reports the malformed challenge.
   }
@@ -144,6 +144,8 @@ export async function chargeFunder(offer: Challenge.Challenge, options: RequestO
 
 /** Checks a charge against policy without preparing it, as `--dry-run` does. */
 export async function checkCharge(offer: Challenge.Challenge, options: RequestOptions) {
+  // machine-fetch plans only charges; a subscription moves nothing now and has no cap.
+  if (offer.intent !== "charge") return undefined;
   const challenge = planned(offer, options);
   const { policy, report } = chargeFunding(challenge, options);
   try {

@@ -1,6 +1,6 @@
 import { Funder, Errors as MachineFetchErrors } from "machine-fetch";
 import { type CrossChain, CrossChainFunder } from "machine-fetch/cross-chain";
-import { MemoryStore } from "machine-fetch/stores/memory";
+import { MemoryStore } from "machine-fetch/stores";
 import { type Address, formatUnits } from "viem";
 
 import { type Destination, destinationBalance, stargateConfig } from "../shared/chains.js";
@@ -166,7 +166,7 @@ export async function crossChainFundingQuote(options: {
   const { from, to } = fundingAccounts(network.chainId, source, asset, destination, payer);
   const routes = fundingRoutes({ network, asset, destination, payer, symbol });
   // The deadline the funder gives a bridge (always set), which bounds each quote's expiry.
-  const { defaultDeadlineSeconds } = CrossChainFunder.create({
+  const { defaultDeadlineMs } = CrossChainFunder.create({
     from,
     to,
     routes,
@@ -177,7 +177,7 @@ export async function crossChainFundingQuote(options: {
     routes,
     {
       amountOut: shortfall,
-      deadline: Math.floor(Date.now() / 1000) + defaultDeadlineSeconds!,
+      deadlineAt: Date.now() + defaultDeadlineMs!,
       from,
       to,
       maxSlippageBps: parseMaxSlippageBps(options.request.maxSlippageBps),

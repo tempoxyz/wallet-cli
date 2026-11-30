@@ -1,5 +1,5 @@
 import type { CrossChain } from "machine-fetch/cross-chain";
-import { FileStore } from "machine-fetch/stores/file";
+import { FileStore } from "machine-fetch/stores";
 import { formatUnits } from "viem";
 
 import { type AttemptRecord, listAttempts, operationsDirectory } from "../../payment/attempts.js";
@@ -7,7 +7,7 @@ import { formatUnixTimestamp } from "../../shared/utils.js";
 
 /** The operation store funding writes, read without creating anything else. */
 export function operationStore() {
-  return FileStore.create(operationsDirectory());
+  return FileStore.create({ directory: operationsDirectory() });
 }
 
 /** A saved attempt with its operation, as `funding list` reports it. */

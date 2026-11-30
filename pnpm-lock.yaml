@@ -30,8 +30,8 @@ importers:
         specifier: 0.7.1
         version: 0.7.1(patch_hash=ce9f4f28b7cb426f7ad6048b002752028a94ba5d9f22643b1fb0b254ffb2dcc1)
       machine-fetch:
-        specifier: 0.4.1
-        version: 0.4.1(mppx@0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)))(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
+        specifier: 0.6.0
+        version: 0.6.0(mppx@0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)))(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
       mppx:
         specifier: 0.13.6
         version: 0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
@@ -1653,8 +1653,8 @@ packages:
     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
     hasBin: true
 
-  machine-fetch@0.4.1:
-    resolution: {integrity: sha512-ZYGs1rSxPbrFGm2K9oeuF3KSWRaNkkpR+I06Oii2QrxOkgpHQjFYeBTQ1JyDq3LixPWx4TKql5yr7d6pzAs9gw==}
+  machine-fetch@0.6.0:
+    resolution: {integrity: sha512-UlZOTHhnY/qlHLbf71yasVGVN3azhSyZeGrsoLzArRAlVyiAcGfeUHanj/64a64lYH64naySPPrPwJM6sruZxg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@x402/core': '>=2.25.0 <3'
@@ -1665,6 +1665,8 @@ packages:
       '@x402/core':
         optional: true
       '@x402/fetch':
+        optional: true
+      mppx:
         optional: true
 
   magic-string@1.4.3:
@@ -2215,10 +2217,12 @@ packages:
   yuku-core@0.19.0:
     resolution: {integrity: sha512-kYK9e1XdfirNhkipzW0wmMcSWcVF/CWnuugodfVYRCUwvoBefweL9HzB96OiKEhsx78V5WbUxbJqlizMX869Qg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
@@ -3425,10 +3429,11 @@ snapshots:
 
   lz-string@1.5.0: {}
 
-  machine-fetch@0.4.1(mppx@0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)))(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)):
+  machine-fetch@0.6.0(mppx@0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)))(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)):
     dependencies:
-      mppx: 0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
       viem: 2.57.1(typescript@7.0.2)(zod@4.6.7)
+    optionalDependencies:
+      mppx: 0.13.6(hono@4.13.12)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
 
   magic-string@1.4.3:
     dependencies:

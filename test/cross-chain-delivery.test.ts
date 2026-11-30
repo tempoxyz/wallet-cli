@@ -1,7 +1,6 @@
 import { Payment } from "machine-fetch";
 import { type CrossChain, CrossChainFunder } from "machine-fetch/cross-chain";
-import { FileStore } from "machine-fetch/stores/file";
-import { MemoryStore } from "machine-fetch/stores/memory";
+import { FileStore, MemoryStore } from "machine-fetch/stores";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { operationsDirectory } from "../src/payment/attempts.js";
@@ -65,7 +64,7 @@ function route(...statuses: CrossChain.Status[]): CrossChain.Route & { polls: ()
       maxAmountIn: request.amountOut,
       amountOut: request.amountOut,
       minAmountOut: request.amountOut,
-      expiresAt: request.deadline,
+      expiresAt: request.deadlineAt,
       reference: `relay:${request.operationId}`,
       fees: [],
     }),
@@ -99,7 +98,7 @@ describe("payment funding confirms a delivery on the destination chain", () => {
         asset: destination.usdc.address,
         amount: 10_000n,
       },
-      { funders: [funder], ...(deadlineSeconds ? { deadlineSeconds } : {}) },
+      { funders: [funder], ...(deadlineSeconds ? { deadlineMs: deadlineSeconds * 1000 } : {}) },
     );
     return Payment.fund(plan, { operationId: "attempt-1", payer });
   }
@@ -138,7 +137,7 @@ describe("reconciliation confirms a completed operation on the destination chain
     await useTempHome();
     const request = {
       amountOut: 6_000n,
-      deadline: Math.floor(Date.now() / 1000) + 300,
+      deadlineAt: Date.now() + 300_000,
       ...accounts,
       maxSlippageBps: 50,
       operationId: "attempt-1",
@@ -151,7 +150,7 @@ describe("reconciliation confirms a completed operation on the destination chain
       quote: await bridge.quote({ ...request, signal: new AbortController().signal }),
       reference: `0x${"12".repeat(32)}`,
     };
-    const store = FileStore.create(operationsDirectory());
+    const store = FileStore.create({ directory: operationsDirectory() });
     await store.claim({ ...operation, reference: undefined });
     await store.setReference(operation.id, operation.reference!);
     // machine-fetch deadlines are whole Unix seconds, so one second can leave almost none.

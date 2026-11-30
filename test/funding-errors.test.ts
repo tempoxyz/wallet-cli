@@ -1,4 +1,5 @@
 import { Errors, Funder, MachineFetch, Policy } from "machine-fetch";
+import { type CrossChain, CrossChainFunder } from "machine-fetch/cross-chain";
 import { describe, expect, it } from "vitest";
 
 import { CtaError } from "../src/cli/incur-compat.js";
@@ -91,6 +92,16 @@ const rows: Row[] = [
     cta: "tempo wallet fund --network mainnet",
   },
   {
+    name: "CrossChainFunder.OperationMismatchError",
+    error: new CrossChainFunder.OperationMismatchError(
+      { id: "attempt-1" } as CrossChain.Operation,
+      undefined,
+    ),
+    expected: { code: "E_PAYMENT_OUTCOME_UNKNOWN", exitCode: 4, retryable: false },
+    message: expect.stringContaining("Funding operation attempt-1 may have moved funds") as never,
+    cta: "tempo wallet funding recover attempt-1 --network mainnet",
+  },
+  {
     name: "Errors.OperationStoreError",
     error: new Errors.OperationStoreError("disk full"),
     expected: { code: "E_RUNTIME", exitCode: 1, retryable: false },
@@ -121,6 +132,7 @@ describe("machine-fetch error mapping", () => {
       "Funder.FundingLimitError": true,
       "Funder.SourceBalanceError": true,
       "Errors.OperationStoreError": true,
+      "CrossChainFunder.OperationMismatchError": true,
     };
     expect(rows.map((row) => row.name).sort()).toEqual(Object.keys(names).sort());
     for (const row of rows) expect(row.error.name).toBe(row.name);

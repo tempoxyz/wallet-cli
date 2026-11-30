@@ -1,6 +1,6 @@
 import { Errors } from "incur";
 import { Errors as MachineFetchErrors, Funder, Payment, Policy } from "machine-fetch";
-import { MppxFetch } from "machine-fetch/mppx";
+import type { CrossChainFunder } from "machine-fetch/cross-chain";
 import type { Challenge } from "mppx";
 import { formatUnits, parseUnits } from "viem";
 
@@ -11,6 +11,7 @@ import { tokenSymbol } from "../shared/tokens.js";
 import type { Network } from "../shared/network.js";
 import { continuationCommand } from "../shared/next.js";
 import { escapeInvisible, sanitizeText } from "../shared/utils.js";
+import { requirement } from "./requirement.js";
 
 /** Every error among `error`'s causes, breadth first, including an AggregateError's errors. */
 function causes(error: unknown): Error[] {
@@ -94,34 +95,51 @@ export async function planCharge(
   challenge: Challenge.Challenge,
   options: Pick<FundingOptions, "policy" | "funders">,
 ): Promise<Payment.Plan<unknown>> {
-  return Payment.plan(MppxFetch.requirement(challenge), {
+  return Payment.plan(requirement(challenge), {
     ...options.policy,
     funders: options.funders ?? [],
   });
 }
 
 /**
- * Plans the charge, then has its funder (if any) prepare it, through machine-fetch's Mppx
- * extension: requirement, policy, funding, and credential context in one call. The extension's
- * own Tempo auto-swap is off: the CLI's Tempo funder swaps only from inputs the access key may
- * spend, and `--funding off` must never swap.
+ * Plans the charge, then has its funder (if any) prepare it. The funder's credential context is
+ * merged over the method's. A Tempo charge no funder prepared gets `autoSwap: false`: the CLI's
+ * Tempo funder swaps only from inputs the access key may spend, and `--funding off` must never
+ * swap, so mppx's own auto-swap stays off.
  */
 export async function planAndFund(challenge: Challenge.Challenge, options: FundingOptions) {
-  const plan = await planCharge(challenge, options);
-  const prepared = await MppxFetch.extension({
-    ...options.policy,
-    funders: options.funders ?? [],
-    autoSwap: false,
-  }).preparePayment({
-    challenge,
-    ...(options.credentialContext === undefined
-      ? {}
-      : { credentialContext: options.credentialContext }),
-    ...(options.operationId === undefined ? {} : { operationId: options.operationId }),
-    ...(options.payer === undefined ? {} : { payer: options.payer }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  // machine-fetch plans only charges. A subscription signs a recurring key authorization and moves
+  // nothing now, so nothing is planned or funded.
+  const plan = challenge.intent === "charge" ? await planCharge(challenge, options) : undefined;
+  const prepared = plan
+    ? await Payment.fund(plan, {
+        operationId: options.operationId ?? crypto.randomUUID(),
+        ...(options.payer === undefined ? {} : { payer: options.payer }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      })
+    : undefined;
+  const current = options.credentialContext;
+  const context =
+    prepared?.context ?? (challenge.method === "tempo" ? { autoSwap: false } : undefined);
+  return {
+    plan,
+    credentialContext: context === undefined ? current : mergeContext(current, context),
+    funding: prepared?.funding,
+  };
+}
+
+/** `prepared` over `current`; both must be objects when both are set. */
+function mergeContext(current: unknown, prepared: unknown): unknown {
+  if (current === undefined) return prepared;
+  if (isRecord(current) && isRecord(prepared)) return Object.freeze({ ...current, ...prepared });
+  throw walletError({
+    code: "E_RUNTIME",
+    message: "Cannot combine non-object payment credential contexts",
   });
-  return { plan, credentialContext: prepared?.credentialContext, funding: prepared?.funding };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** How a machine-fetch failure is reported: the CLI error for its code, with its fix as `cta`. */
@@ -184,12 +202,16 @@ export function fundingError(error: unknown, context: FundingErrorContext): unkn
       ),
     );
   }
-  if (error instanceof Funder.FundingRecoveryError) {
-    const operation = escapeInvisible(error.operationId);
-    const command = continuationCommand(
-      ["wallet", "funding", "recover", error.operationId],
-      context.network,
-    );
+  // An operation ID saved for other terms: its funds may have moved, so reconcile it before paying
+  // again, as for a recovery failure.
+  const mismatch =
+    error.name === "CrossChainFunder.OperationMismatchError"
+      ? (error as CrossChainFunder.OperationMismatchError).operation.id
+      : undefined;
+  if (error instanceof Funder.FundingRecoveryError || mismatch !== undefined) {
+    const id = mismatch ?? (error as Funder.FundingRecoveryError).operationId;
+    const operation = escapeInvisible(id);
+    const command = continuationCommand(["wallet", "funding", "recover", id], context.network);
     return new CtaError(
       commandError(
         "E_PAYMENT_OUTCOME_UNKNOWN",

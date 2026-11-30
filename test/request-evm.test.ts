@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { Challenge, Credential } from "mppx";
 import { Transport } from "mppx/client";
 import { Header as X402Header } from "mppx/x402";
-import { FileStore } from "machine-fetch/stores/file";
+import { FileStore } from "machine-fetch/stores";
 import {
   decodeFunctionData,
   encodeFunctionData,
@@ -1144,14 +1144,14 @@ describe("an EVM charge's funding", () => {
     );
     // Its bridge was submitted, through a route this run cannot ask, so it may still deliver.
     const id = pending!.attemptId;
-    await FileStore.create(operationsDirectory()).claim({
+    await FileStore.create({ directory: operationsDirectory() }).claim({
       id,
       route: "unreachable",
       requirementKey: "key",
       request: {
         ...fundingAccounts(4217, wallet() as Address, ousd, other.offer.destination, payer),
         amountOut: 100_000n,
-        deadline: Math.floor(Date.now() / 1000) + 300,
+        deadlineAt: Date.now() + 300_000,
         maxSlippageBps: 50,
         operationId: id,
       },

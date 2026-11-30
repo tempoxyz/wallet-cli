@@ -10,7 +10,7 @@ const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 const request: Omit<CrossChain.Request, "signal"> = {
   amountOut: 100_000n,
-  deadline: Math.floor(Date.now() / 1000) + 300,
+  deadlineAt: Date.now() + 300_000,
   from: {
     owner: "0x00000000000000000000000000000000000000a1",
     asset: ousd,
@@ -46,7 +46,7 @@ function quote(amountIn: bigint, fees = [fee("gas", 20_000n, false)]): CrossChai
     maxAmountIn: amountIn,
     amountOut: request.amountOut,
     minAmountOut: request.amountOut,
-    expiresAt: request.deadline,
+    expiresAt: request.deadlineAt,
     reference: "quote",
     fees,
   };

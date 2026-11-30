@@ -1,6 +1,6 @@
 import { Payment } from "machine-fetch";
 import { type CrossChain, CrossChainFunder } from "machine-fetch/cross-chain";
-import { MemoryStore } from "machine-fetch/stores/memory";
+import { MemoryStore } from "machine-fetch/stores";
 import { describe, expect, it } from "vitest";
 
 import { fundingAccounts } from "../src/request/cross-chain.js";
@@ -28,7 +28,7 @@ async function quotedDeadline(policy: Payment.plan.Options<never>) {
   const route = {
     name: "relay",
     quote(request: CrossChain.Request) {
-      deadlines.push(request.deadline);
+      deadlines.push(request.deadlineAt);
       throw new Error("quote recorded");
     },
     submit: () => ({ reference: "unused" }),
@@ -49,10 +49,10 @@ async function quotedDeadline(policy: Payment.plan.Options<never>) {
     amount: 100_000n,
   };
   const plan = await Payment.plan(requirement, { ...policy, funders: [funder] });
-  const now = Math.floor(Date.now() / 1000);
+  const now = Date.now();
   await Payment.fund(plan, { operationId: "attempt-1", payer }).catch(() => undefined);
   expect(deadlines).toHaveLength(1);
-  return deadlines[0]! - now;
+  return (deadlines[0]! - now) / 1000;
 }
 
 describe("cross-chain funding deadline", () => {

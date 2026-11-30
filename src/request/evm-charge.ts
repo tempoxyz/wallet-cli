@@ -89,7 +89,7 @@ export async function payEvmAndRetry(
   // When the payer already held the USDC, nothing is bridged: no funder runs, so a balance spent
   // since then is refused by `assertFunded` rather than bridged without the expiry guard.
   const funders = funding?.bridges ? funding.funders : [];
-  // Without a challenge expiry the policy leaves `deadlineSeconds` unset, so each funder applies
+  // Without a challenge expiry the policy leaves `deadlineMs` unset, so each funder applies
   // its own default: 300 s for a bridge, which outlasts machine-fetch's 30 s payment default. With
   // one, the bridge must deliver before it, or the payer would hold USDC for a challenge Mppx then
   // refuses to sign.
@@ -97,7 +97,9 @@ export async function payEvmAndRetry(
     policy = {
       ...policy,
       maxFundingSpend: funding.maxFundingSpend,
-      ...(deadlineSeconds !== undefined && deadlineSeconds >= 1 ? { deadlineSeconds } : {}),
+      ...(deadlineSeconds !== undefined && deadlineSeconds >= 1
+        ? { deadlineMs: deadlineSeconds * 1000 }
+        : {}),
     };
   // `--timeout` bounds funding and signing as well as the request: past it, nothing is signed.
   const signal = request.init.signal ?? undefined;
@@ -210,7 +212,7 @@ async function planAndFundFromEachSource(
     if (bridges && challenge.expires) {
       const deadlineSeconds = fundingDeadlineSeconds(challenge.expires)!;
       if (deadlineSeconds < 1) throw refusal ?? expiresTooSoonError();
-      policy = { ...policy, deadlineSeconds };
+      policy = { ...policy, deadlineMs: deadlineSeconds * 1000 };
     }
     try {
       return await planAndFund(challenge, { ...options, policy, funders: [funder] });

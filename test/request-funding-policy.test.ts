@@ -86,7 +86,7 @@ describe("--max-spend as maxPayment", () => {
       charge({ currency: pathUsd }),
       options({ network: "testnet", maxSpend: "1" }),
     );
-    expect(plan.requirement).toMatchObject({ network: "eip155:42431", asset: pathUsd });
+    expect(plan?.requirement).toMatchObject({ network: "eip155:42431", asset: pathUsd });
   });
 
   it.each([

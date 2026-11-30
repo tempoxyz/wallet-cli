@@ -1,10 +1,10 @@
 import type { Payment } from "machine-fetch";
-import { MppxFetch } from "machine-fetch/mppx";
 import { Challenge } from "mppx";
 import { Transport } from "mppx/client";
 import { Header as X402Header, Types as X402 } from "mppx/x402";
 import { isAddress } from "viem";
 
+import { requirement as paymentRequirement } from "../payment/requirement.js";
 import { type Destination, destinations } from "../shared/chains.js";
 import { escapeInvisible, getRecord, stringValue } from "../shared/utils.js";
 import { requestNetwork } from "./identity.js";
@@ -57,7 +57,7 @@ export function evmOffers(response: Response, options: RequestOptions) {
     }
     let requirement: Payment.Requirement;
     try {
-      requirement = MppxFetch.requirement(challenge);
+      requirement = paymentRequirement(challenge);
     } catch (error) {
       refuse(error instanceof Error ? error.message : "malformed");
       continue;

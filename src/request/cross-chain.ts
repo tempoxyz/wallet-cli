@@ -1,9 +1,12 @@
 import { Funder } from "machine-fetch";
-import { type CrossChain, CrossChainFunder } from "machine-fetch/cross-chain";
+import {
+  type CrossChain,
+  CrossChainFunder,
+  RelayProtocolRoute,
+  StargateRoute,
+} from "machine-fetch/cross-chain";
 import type { Evm } from "machine-fetch/evm";
-import { RelayProtocolRoute } from "machine-fetch/relay";
-import { StargateRoute } from "machine-fetch/stargate";
-import { FileStore } from "machine-fetch/stores/file";
+import { FileStore } from "machine-fetch/stores";
 import {
   type Address,
   createPublicClient,
@@ -276,12 +279,12 @@ export async function operationStatus(
     from: operation.request.from,
     to: operation.request.to,
     routes: [route],
-    operations: FileStore.create(operationsDirectory()),
+    operations: FileStore.create({ directory: operationsDirectory() }),
     ...deliveryReaders(destination),
     pollIntervalMs: 500,
   });
   return funder
-    .recover(operation.id, { deadlineSeconds: seconds })
+    .recover(operation.id, { deadlineMs: seconds * 1000 })
     .then(() => "completed" as const)
     .catch(() => "pending" as const);
 }
@@ -380,7 +383,7 @@ export async function crossChainFunders(options: {
         payer: options.payer,
         symbol,
       }),
-      operations: FileStore.create(operationsDirectory()),
+      operations: FileStore.create({ directory: operationsDirectory() }),
       ...deliveryReaders(destination),
       pollIntervalMs: 500,
     });
@@ -428,7 +431,7 @@ export async function crossChainFunding(
     source,
     url: request.url,
   });
-  const store = FileStore.create(operationsDirectory());
+  const store = FileStore.create({ directory: operationsDirectory() });
   /**
    * Forgets the attempt when funding failed before anything moved and no other run can still fund
    * it: no operation was claimed for it, and it is abandoned (see `attemptAbandoned`). A younger
@@ -497,7 +500,7 @@ export async function crossChainFunding(
  * this payment.
  */
 async function reconcileEarlier(attempt: AttemptRecord, network: Network) {
-  const store = FileStore.create(operationsDirectory());
+  const store = FileStore.create({ directory: operationsDirectory() });
   for (const earlier of await listAttempts()) {
     if (
       earlier.attemptId === attempt.attemptId ||
