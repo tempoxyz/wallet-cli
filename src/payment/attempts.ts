@@ -31,6 +31,8 @@ const recordSchema = z.object({
   source: z.string(),
   url: z.string(),
   createdAt: z.number(),
+  /** When a run last took this attempt up again, as a rerun of the same request does. */
+  claimedAt: z.number().optional(),
 });
 
 export type AttemptRecord = z.infer<typeof recordSchema>;
@@ -78,7 +80,15 @@ export async function claimAttempt(
         record.payer.toLowerCase() === terms.payer.toLowerCase() &&
         record.source.toLowerCase() === terms.source.toLowerCase(),
     );
-    if (existing) return { ...existing, reused: true };
+    if (existing) {
+      // A rerun is live again, so the attempt is not abandoned until it has had its own time.
+      const reclaimed: AttemptRecord = { ...existing, claimedAt: Math.floor(Date.now() / 1000) };
+      await writePrivateFile(
+        attemptPath(reclaimed.attemptId),
+        `${JSON.stringify(reclaimed, null, 2)}\n`,
+      );
+      return { ...reclaimed, reused: true };
+    }
     const record: AttemptRecord = {
       ...terms,
       attemptId: randomUUID(),
@@ -117,9 +127,13 @@ export async function loadAttempt(attemptId: string) {
  */
 export const attemptAbandonSeconds = 300;
 
-/** Whether `attempt` is old enough that, without an operation, no live process still funds it. */
+/**
+ * Whether `attempt` was created, and last taken up by a rerun, long enough ago that, without an
+ * operation, no live process still funds it.
+ */
 export function attemptAbandoned(attempt: AttemptRecord, now = Date.now()) {
-  return Math.floor(now / 1000) - attempt.createdAt >= attemptAbandonSeconds;
+  const since = Math.max(attempt.createdAt, attempt.claimedAt ?? 0);
+  return Math.floor(now / 1000) - since >= attemptAbandonSeconds;
 }
 
 /** Forgets an attempt whose funding is settled: paid with, refunded, or never started. */

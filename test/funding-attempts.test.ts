@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  attemptAbandoned,
   attemptAbandonSeconds,
   claimAttempt,
   fundingDirectory,
@@ -123,6 +124,23 @@ describe("funding commands", () => {
       status: "not_started",
     });
     expect(await listFunding("mainnet")).toMatchObject({ total: 0 });
+  });
+
+  it("keeps a rerun's attempt live for its own abandon window, however old the attempt", async () => {
+    await useTempHome();
+    const first = await claimAttempt(terms);
+    abandon();
+    expect(attemptAbandoned(first)).toBe(true);
+
+    // A rerun of the same request takes the attempt up again before claiming its operation.
+    const rerun = await claimAttempt(terms);
+    expect(rerun).toMatchObject({ attemptId: first.attemptId, reused: true });
+    expect(attemptAbandoned(rerun)).toBe(false);
+    expect(attemptAbandoned((await loadAttempt(first.attemptId))!)).toBe(false);
+    expect(await recoverFunding(first.attemptId, "mainnet")).toMatchObject({ status: "pending" });
+
+    vi.setSystemTime(Date.now() + (attemptAbandonSeconds + 1) * 1000);
+    expect(attemptAbandoned((await loadAttempt(first.attemptId))!)).toBe(true);
   });
 
   it("refuses to recover an unknown operation", async () => {
