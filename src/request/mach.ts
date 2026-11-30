@@ -4,6 +4,7 @@ import {
   erc20Abi,
   ExecutionRevertedError,
   HttpRequestError,
+  isAddress,
   InternalRpcError,
   LimitExceededRpcError,
   parseAbi,
@@ -114,6 +115,23 @@ const noMachFallback = "No stablecoin fallback was authorized.";
 const machSwapperAbi = parseAbi([
   "function merchantSupported(address merchant) view returns (bool)",
 ]);
+
+/**
+ * Whether the MACH swapper on `chainId` settles to `recipient`: `undefined` without a deployment,
+ * for a malformed recipient, or when the read fails.
+ */
+export async function machMerchantSupported(chainId: number, recipient: unknown) {
+  const swapper = machineTokenDeployments[chainId as keyof typeof machineTokenDeployments]?.swap;
+  if (!swapper || typeof recipient !== "string" || !isAddress(recipient)) return undefined;
+  return await createTempoPublicClient(chainId)
+    .readContract({
+      address: swapper,
+      abi: machSwapperAbi,
+      functionName: "merchantSupported",
+      args: [recipient],
+    })
+    .catch(() => undefined);
+}
 
 /** The MACH swapper's revert for a recipient it does not settle to. */
 const merchantNotSupported = toFunctionSelector("MerchantNotSupported(address)");

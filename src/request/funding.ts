@@ -21,7 +21,7 @@ import type { WalletState } from "../wallet/store.js";
 import { challengeAmount } from "./challenge.js";
 import { fundingSetting, parseMaxSlippageBps } from "./funding-mode.js";
 import { accessKeySpendLimit, requestNetwork } from "./identity.js";
-import { isMachPaymentToken, machCandidate } from "./mach.js";
+import { isMachPaymentToken, machCandidate, machMerchantSupported } from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { MaxSpendExceededError, spendCap } from "./spend.js";
 
@@ -153,14 +153,18 @@ export async function checkCharge(offer: Challenge.Challenge, options: RequestOp
   }
 }
 
-/** Whether `payer` holds enough of the MACH the SDK tries first for `challenge`. */
+/**
+ * Whether `payer` holds enough of the MACH the SDK tries first for `challenge`, to a recipient the
+ * MACH swapper settles to: one it does not support fails the route whatever the balance.
+ */
 async function machCovers(challenge: Challenge.Challenge, options: RequestOptions, payer: string) {
   const { chainId } = requestNetwork(options);
   const amount = challengeAmount(challenge);
   const mach = machCandidate(challenge, chainId, amount);
   if (!mach) return false;
   const held = await tokenBalance(chainId, mach, payer as Address).catch(() => 0n);
-  return held >= amount;
+  if (held < amount) return false;
+  return (await machMerchantSupported(chainId, challenge.request.recipient)) !== false;
 }
 
 /** Plans and prepares a charge for `payer`; no credential is created without it. */

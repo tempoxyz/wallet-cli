@@ -71,9 +71,9 @@ export function tempoFunding(options: TempoFundingOptions): Funder.Funder<TempoF
       const prepared = await dex.prepare(requirement, context);
       const autoSwap = prepared?.context?.autoSwap;
       if (!autoSwap) return prepared;
-      const maxAmount = withSlippage(requirement.amount, context.policy.maxSlippageBps);
       // Mppx buys only the shortfall, and refuses a quote above it plus slippage, measured from par.
       const shortfall = requirement.amount - held;
+      const maxAmount = withSlippage(shortfall, context.policy.maxSlippageBps);
       const bps = context.policy.maxSlippageBps ?? 0;
       const quoteLimit = shortfall + (shortfall * BigInt(bps)) / 10_000n;
       let unspendable: SwapInput | undefined;

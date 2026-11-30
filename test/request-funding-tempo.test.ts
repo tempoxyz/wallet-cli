@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 
 import { Challenge, Credential } from "mppx";
+import { machineTokenDeployments } from "mppx/tempo";
 import { Types as X402 } from "mppx/x402";
 import { Addresses } from "viem/tempo";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -184,6 +185,23 @@ describe("Tempo DEX funding", () => {
       expect(context!.autoSwap).toMatchObject({ fallback: false });
     },
   );
+
+  it("needs input, and key allowance, only for the shortfall when the wallet holds part of it", async () => {
+    // 0.009 of the 0.01 USDC.e is held: the swap buys 0.001, at most 0.001005 OUSD with 50 bps,
+    // and the key's 0.00201 OUSD covers its approve and the DEX's pull.
+    await wallet([
+      { token: usdcE, limit: "100000000#__bigint" },
+      { token: ousd, limit: "2010#__bigint" },
+    ]);
+    balances.set(usdcE, 9_000n).set(ousd, 1_005n).set(pathUsd, 0n);
+    const paid = await service(usdcE);
+
+    await run([], paid.url);
+
+    expect(paid.paid()).toBe(1);
+    const [context] = credentialContexts as { autoSwap: { tokenIn: string[] } }[];
+    expect(context!.autoSwap.tokenIn.map((token) => token.toLowerCase())).toEqual([ousd]);
+  });
 
   it("refuses before signing, naming pathUSD, when the key can spend no held input", async () => {
     // The key lists OUSD and USDC.e only; the wallet holds only pathUSD, which it may not spend.
@@ -459,6 +477,25 @@ describe("Tempo DEX funding", () => {
 
     expect(paid.paid()).toBe(1);
     expect(credentialContexts).toEqual([{ autoSwap: false }]);
+  });
+
+  it("still funds a machine-enabled charge whose recipient the MACH swapper does not support", async () => {
+    // MACH covers the amount, but the swapper refuses the recipient, so the SDK pays directly.
+    const mach = "0x20c000000000000000000000f37de3740adec032";
+    const swapper = machineTokenDeployments[4217].swap.toLowerCase();
+    await wallet();
+    balances
+      .set(usdcE, 0n)
+      .set(ousd, 5_000_000n)
+      .set(mach, 1_000_000n)
+      .set(swapper, false as unknown as bigint);
+    const paid = await service(usdcE, "10000", { machineTokenEnabled: true });
+
+    await run([], paid.url);
+
+    expect(paid.paid()).toBe(1);
+    const [context] = credentialContexts as { autoSwap: { tokenIn: string[] } }[];
+    expect(context!.autoSwap.tokenIn.map((token) => token.toLowerCase())).toEqual([ousd]);
   });
 
   it("still funds a machine-enabled charge when MACH does not cover it", async () => {
