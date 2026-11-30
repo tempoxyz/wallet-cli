@@ -218,7 +218,7 @@ export async function paySessionAndRetryRequest(
         options,
         payment,
         paymentRequiredResponse,
-        record: reusable,
+        record,
         request,
         response,
         signedCumulative,

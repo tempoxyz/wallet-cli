@@ -485,13 +485,23 @@ it.each<{
   expect(JSON.parse(await readFile(meta, "utf8")).payment).toEqual(row.payment);
 });
 
-it("stores the challenge a reused session is paid under for a later close", async () => {
+it.each<{ name: string; cumulative: bigint; topUp?: { required: bigint; accepted: bigint } }>([
+  { name: "a voucher", cumulative: 50_000n },
+  {
+    name: "a voucher that needs a top-up",
+    cumulative: 995_000n,
+    topUp: { required: 500_000n, accepted: 995_000n },
+  },
+])("stores the challenge a reused session is paid under for a later close, after $name", async ({
+  cumulative,
+  topUp,
+}) => {
   await useTempHome();
   await writeWalletState(walletState());
   onChain.deposit = 1_000_000n;
   const challenge = offer("session", {}, "Payment-Authorization");
-  const origin = await service({ challenge, receipt: sessionReceipt(10_000n) });
-  await storeSession(origin, { cumulative_amount: 50_000n });
+  const origin = await service({ challenge, receipt: sessionReceipt(10_000n), topUp });
+  await storeSession(origin, { cumulative_amount: cumulative });
   const io = { stdout: capture(), stderr: capture() };
 
   await runRequest([`${origin}/paid`], io);
