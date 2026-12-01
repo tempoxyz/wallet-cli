@@ -277,12 +277,17 @@ export async function operationStatus(
 ): Promise<CrossChain.Status["status"]> {
   const { status } = await route.status(operation, { signal: AbortSignal.timeout(seconds * 1000) });
   if (status !== "completed") return status;
+  const readers = deliveryReaders(destination);
   const funder = CrossChainFunder.create({
     from: operation.request.from,
     to: operation.request.to,
     routes: [route],
     operations: FileStore.create({ directory: operationsDirectory() }),
-    ...deliveryReaders(destination),
+    ...readers,
+    // A receipt that cannot be read counts as transferring nothing, so another the route names
+    // can still confirm the output instead of the whole operation staying pending.
+    delivered: (input: Parameters<typeof readers.delivered>[0]) =>
+      readers.delivered(input).catch(() => 0n),
     balance: () => 0n,
     pollIntervalMs: 500,
   });
@@ -465,8 +470,9 @@ export async function crossChainFunding(
       identity,
     });
     // A reused attempt that never claimed an operation may have been refused here before, by a
-    // bridge still in flight, so only one resuming its own operation skips reconciliation.
-    if (!resumed) await reconcileEarlier(attempt, network);
+    // bridge still in flight, so only one resuming its own operation skips reconciliation. A
+    // payment the payer's balance already covers starts no bridge, so one in flight never stops it.
+    if (!resumed && needed > 0n) await reconcileEarlier(attempt, network);
   } catch (error) {
     await abandon().catch(() => undefined);
     throw error;

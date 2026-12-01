@@ -204,6 +204,17 @@ describe("reconciliation confirms a completed operation on the destination chain
     );
   });
 
+  it("completes from one destination transaction when another's receipt cannot be read", async () => {
+    const supplemental = `0x${"ef".repeat(32)}`;
+    chains.balances = [0n];
+    chains.deliveries.set(supplemental, new Error("receipt not found"));
+    chains.deliveries.set(fill, 6_000n);
+
+    await expect(
+      reconcile(route({ status: "completed", destinationTxs: [supplemental, fill] })),
+    ).resolves.toBe("completed");
+  });
+
   it.each(["pending", "refunded", "actionRequired"] as const)(
     "passes a %s status through without reading the destination chain",
     async (status) => {

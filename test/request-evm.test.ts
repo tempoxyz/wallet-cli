@@ -1170,6 +1170,12 @@ describe("an EVM charge's funding", () => {
       await expect(crossChainFunding(offer, payer, request, options, silent)).rejects.toMatchObject(
         { code: "E_PAYMENT_OUTCOME_UNKNOWN" },
       );
+
+    // A payment the payer can already cover bridges nothing, so the bridge in flight never stops it.
+    fund(baseUsdc, payer, offer.requirement.amount);
+    await expect(crossChainFunding(offer, payer, request, options, silent)).resolves.toMatchObject({
+      bridges: false,
+    });
   });
 });
 
