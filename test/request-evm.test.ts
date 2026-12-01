@@ -51,6 +51,8 @@ const seller = "0x00000000000000000000000000000000000000a1";
 const servers: ReturnType<typeof createServer>[] = [];
 /** Balances the stub RPC reports, by lowercase `token:owner`. */
 const balances = new Map<string, bigint>();
+/** Base USDC each transaction the stub RPC knows transferred, by hash: `[recipient, value]`. */
+const transfers = new Map<string, [string, bigint]>();
 
 const transferWithAuthorization = {
   TransferWithAuthorization: [
@@ -78,6 +80,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   balances.clear();
+  transfers.clear();
   await Promise.all(
     servers.splice(0).map(
       (server) =>
@@ -110,9 +113,46 @@ const stubBlock = {
   transactions: [],
 };
 
+/** A successful Base receipt whose one log transfers `value` USDC to `recipient`. */
+function transferReceipt(hash: string, recipient: string, value: bigint) {
+  const word = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, "0")}`;
+  return {
+    blockHash: stubBlock.hash,
+    blockNumber: "0x1",
+    contractAddress: null,
+    cumulativeGasUsed: "0x5208",
+    effectiveGasPrice: "0x1",
+    from: seller,
+    gasUsed: "0x5208",
+    logs: [
+      {
+        address: baseUsdc,
+        blockHash: stubBlock.hash,
+        blockNumber: "0x1",
+        data: `0x${value.toString(16).padStart(64, "0")}`,
+        logIndex: "0x0",
+        removed: false,
+        topics: [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          word(seller),
+          word(recipient),
+        ],
+        transactionHash: hash,
+        transactionIndex: "0x0",
+      },
+    ],
+    logsBloom: `0x${"00".repeat(256)}`,
+    status: "0x1",
+    to: baseUsdc,
+    transactionHash: hash,
+    transactionIndex: "0x0",
+    type: "0x2",
+  };
+}
+
 /**
- * A JSON-RPC stub for Tempo and Base: chain IDs, gas and fee estimates, and `balanceOf` from
- * `balances` (else 0).
+ * A JSON-RPC stub for Tempo and Base: chain IDs, gas and fee estimates, `balanceOf` from
+ * `balances` (else 0), and receipts of the USDC `transfers` it knows.
  */
 async function rpcStub() {
   return listen(
@@ -126,6 +166,12 @@ async function rpcStub() {
       };
       let result: unknown;
       if (method === "eth_chainId") result = "0x1079";
+      else if (method === "eth_getTransactionReceipt") {
+        const hash = String(params[0]);
+        const transfer = transfers.get(hash);
+        if (transfer) result = transferReceipt(hash, ...transfer);
+        else result = null;
+      }
       // Gas for a bridge deposit: 200,000 at 20 gwei, Tempo's price unit being attodollars.
       else if (method === "eth_estimateGas") result = "0x30d40";
       else if (method === "eth_maxPriorityFeePerGas") result = "0x0";
@@ -869,12 +915,17 @@ function relayOrder(o: {
 
 /**
  * A stand-in for Relay's quote API: a contract-deposit quote for the requested exact output, at
- * 0.3% plus 0.001 of the origin token, or `status` when given. Records each quote request.
+ * 0.3% plus 0.001 of the origin token, or `status` when given. Records each quote request, and
+ * answers every intent status request with `intent`.
  */
 async function relayStub(options: { status?: number } = {}) {
   const quotes: Record<string, string>[] = [];
   /** Runs as each quote request arrives, before it is answered. */
-  const stub = { quotes, onQuote: undefined as (() => void) | undefined };
+  const stub = {
+    quotes,
+    onQuote: undefined as (() => void) | undefined,
+    intent: { status: "pending" } as Record<string, unknown>,
+  };
   const url = await listen(
     createServer(async (req, res) => {
       let text = "";
@@ -889,6 +940,10 @@ async function relayStub(options: { status?: number } = {}) {
             ],
           }),
         );
+      }
+      if (req.url?.startsWith("/intents/status/v3")) {
+        res.setHeader("content-type", "application/json");
+        return res.end(JSON.stringify(stub.intent));
       }
       if (req.url !== "/quote/v2") return res.writeHead(404).end();
       const body = JSON.parse(text) as Record<string, string>;
@@ -1130,39 +1185,47 @@ describe("an EVM charge's funding", () => {
     expect(fundingDeadlineSeconds("2026-01-01T00:00:10Z", now)).toBeLessThan(1);
   });
 
-  it("keeps refusing a retry while another bridge to the same payer is in flight", async () => {
-    await relayStub();
-    const payer = await remotePayerAddress();
-    fund(ousd, wallet(), 1_000_000n);
+  /**
+   * Starts funding a payment to another endpoint and saves its operation, submitted through
+   * `route` to bridge `amountOut` of the payment's 0.1 USDC, as a run still in flight would have.
+   */
+  async function earlierBridge(payer: Address, amountOut: bigint, route = "unreachable") {
     const other = await evmOffer(["--funding", "auto"]);
-    const pending = await crossChainFunding(
-      other.offer,
-      payer,
-      { url: other.endpoint.url, init: { method: "GET" } },
-      other.options,
-      silent,
-    );
-    // Its bridge was submitted, through a route this run cannot ask, so it may still deliver.
+    const request = { url: other.endpoint.url, init: { method: "GET" } };
+    const pending = await crossChainFunding(other.offer, payer, request, other.options, silent);
     const id = pending!.attemptId;
     await FileStore.create({ directory: operationsDirectory() }).claim({
       id,
-      route: "unreachable",
+      route,
       requirementKey: "key",
+      reference: `0x${"cd".repeat(32)}`,
       request: {
         ...fundingAccounts(4217, wallet() as Address, ousd, other.offer.destination, payer),
-        amountOut: 100_000n,
+        amountOut,
         deadlineAt: Date.now() + 300_000,
         maxSlippageBps: 50,
         operationId: id,
       },
       quote: {
-        amountIn: 100_000n,
-        amountOut: 100_000n,
-        minAmountOut: 100_000n,
+        amountIn: amountOut,
+        amountOut,
+        minAmountOut: amountOut,
         expiresAt: 0,
         reference: "quote",
       },
     });
+    return {
+      id,
+      rerun: () => crossChainFunding(other.offer, payer, request, other.options, silent),
+    };
+  }
+
+  it("keeps refusing a retry while another bridge to the same payer is in flight", async () => {
+    await relayStub();
+    const payer = await remotePayerAddress();
+    fund(ousd, wallet(), 1_000_000n);
+    // Its bridge was submitted, through a route this run cannot ask, so it may still deliver.
+    await earlierBridge(payer, 100_000n);
 
     const { endpoint, options, offer } = await evmOffer(["--funding", "auto"]);
     const request = { url: endpoint.url, init: { method: "GET" } };
@@ -1170,6 +1233,62 @@ describe("an EVM charge's funding", () => {
       await expect(crossChainFunding(offer, payer, request, options, silent)).rejects.toMatchObject(
         { code: "E_PAYMENT_OUTCOME_UNKNOWN" },
       );
+
+    // That bridge delivers all its payment needs, so a payment the payer can already cover goes on.
+    fund(baseUsdc, payer, offer.requirement.amount);
+    await expect(crossChainFunding(offer, payer, request, options, silent)).resolves.toMatchObject({
+      bridges: false,
+    });
+  });
+
+  it("refuses a covered payment that would spend USDC a bridge in flight was sized to top up", async () => {
+    await relayStub();
+    const payer = await remotePayerAddress();
+    fund(ousd, wallet(), 1_000_000n);
+    // The earlier payment held 0.04 USDC and bridges the other 0.06.
+    await earlierBridge(payer, 60_000n);
+    const { endpoint, options, offer } = await evmOffer(["--funding", "auto"]);
+    const request = { url: endpoint.url, init: { method: "GET" } };
+
+    fund(baseUsdc, payer, offer.requirement.amount);
+    await expect(crossChainFunding(offer, payer, request, options, silent)).rejects.toMatchObject({
+      code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    });
+
+    fund(baseUsdc, payer, offer.requirement.amount + 40_000n);
+    await expect(crossChainFunding(offer, payer, request, options, silent)).resolves.toMatchObject({
+      bridges: false,
+    });
+  });
+
+  it("forgets a completed earlier bridge a covered payment spends, so its rerun bridges again", async () => {
+    const relay = await relayStub();
+    const payer = await remotePayerAddress();
+    fund(ousd, wallet(), 1_000_000n);
+    const fill = `0x${"de".repeat(32)}`;
+    const earlier = await earlierBridge(payer, 100_000n, "relay");
+    // Its bridge delivered, but its run stopped before paying.
+    relay.intent = { status: "success", txHashes: [fill] };
+    transfers.set(fill, [payer, 100_000n]);
+    fund(baseUsdc, payer, 100_000n);
+
+    const { endpoint, options, offer } = await evmOffer(["--funding", "auto"]);
+    const covered = await crossChainFunding(
+      offer,
+      payer,
+      { url: endpoint.url, init: { method: "GET" } },
+      options,
+      silent,
+    );
+    expect(covered).toMatchObject({ bridges: false });
+    await covered!.settled();
+    expect(await listAttempts()).toEqual([]);
+
+    // The covered payment spent the delivered USDC, so the rerun starts a bridge of its own.
+    fund(baseUsdc, payer, 0n);
+    const rerun = await earlier.rerun();
+    expect(rerun!.attemptId).not.toBe(earlier.id);
+    expect(rerun).toMatchObject({ bridges: true });
   });
 });
 

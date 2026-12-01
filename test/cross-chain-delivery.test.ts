@@ -157,11 +157,29 @@ describe("reconciliation confirms a completed operation on the destination chain
     return operationStatus({ route: bridge, destination }, operation, 2);
   }
 
-  it("completes once the payer's balance covers the output", async () => {
+  it("completes once a destination transaction delivered the output", async () => {
     chains.balances = [6_000n];
+    chains.deliveries.set(fill, 6_000n);
 
-    await expect(reconcile(route({ status: "completed" }))).resolves.toBe("completed");
+    await expect(reconcile(route({ status: "completed", destinationTxs: [fill] }))).resolves.toBe(
+      "completed",
+    );
   });
+
+  it.each([
+    ["no destination transaction", undefined],
+    ["a destination transaction that delivered less", [fill]],
+  ])(
+    "keeps a completion pending with %s, though USDC the payer already held covers the output",
+    async (_, destinationTxs) => {
+      chains.balances = [6_000n];
+      chains.deliveries.set(fill, 5_999n);
+
+      await expect(
+        reconcile(route({ status: "completed", ...(destinationTxs ? { destinationTxs } : {}) })),
+      ).resolves.toBe("pending");
+    },
+  );
 
   it("completes a delivery a payment already spent, from its destination transaction", async () => {
     // A run killed after paying leaves the operation submitted, and the balance back at zero.
@@ -184,6 +202,17 @@ describe("reconciliation confirms a completed operation on the destination chain
     await expect(reconcile(route({ status: "completed", destinationTxs: [fill] }))).resolves.toBe(
       "pending",
     );
+  });
+
+  it("completes from one destination transaction when another's receipt cannot be read", async () => {
+    const supplemental = `0x${"ef".repeat(32)}`;
+    chains.balances = [0n];
+    chains.deliveries.set(supplemental, new Error("receipt not found"));
+    chains.deliveries.set(fill, 6_000n);
+
+    await expect(
+      reconcile(route({ status: "completed", destinationTxs: [supplemental, fill] })),
+    ).resolves.toBe("completed");
   });
 
   it.each(["pending", "refunded", "actionRequired"] as const)(

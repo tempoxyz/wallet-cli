@@ -265,8 +265,10 @@ export function operationRoute(operation: CrossChain.Operation, network: Network
 
 /**
  * How `operation` stands with its route, without quoting or submitting: a `completed` status
- * counts only once machine-fetch's `recover` confirms the delivery on the destination chain within
- * `seconds`, and is `pending` until then. Rejects when the route cannot report.
+ * counts only once machine-fetch's `recover` confirms, within `seconds`, that the destination
+ * transactions the route names transferred the output to the payer, and is `pending` until then.
+ * The payer's balance is no evidence here, since USDC it already held would cover the output
+ * without any delivery. Rejects when the route cannot report.
  */
 export async function operationStatus(
   { route, destination }: NonNullable<ReturnType<typeof operationRoute>>,
@@ -275,12 +277,18 @@ export async function operationStatus(
 ): Promise<CrossChain.Status["status"]> {
   const { status } = await route.status(operation, { signal: AbortSignal.timeout(seconds * 1000) });
   if (status !== "completed") return status;
+  const readers = deliveryReaders(destination);
   const funder = CrossChainFunder.create({
     from: operation.request.from,
     to: operation.request.to,
     routes: [route],
     operations: FileStore.create({ directory: operationsDirectory() }),
-    ...deliveryReaders(destination),
+    ...readers,
+    // A receipt that cannot be read counts as transferring nothing, so another the route names
+    // can still confirm the output instead of the whole operation staying pending.
+    delivered: (input: Parameters<typeof readers.delivered>[0]) =>
+      readers.delivered(input).catch(() => 0n),
+    balance: () => 0n,
     pollIntervalMs: 500,
   });
   return funder
@@ -462,8 +470,15 @@ export async function crossChainFunding(
       identity,
     });
     // A reused attempt that never claimed an operation may have been refused here before, by a
-    // bridge still in flight, so only one resuming its own operation skips reconciliation.
-    if (!resumed) await reconcileEarlier(attempt, network);
+    // bridge still in flight, so only one resuming its own operation skips reconciliation. A
+    // payment the payer's balance already covers bridges nothing, so one in flight stops it only
+    // when it would spend USDC that bridge's payment counts on.
+    if (!resumed)
+      await reconcileEarlier(
+        attempt,
+        network,
+        needed === 0n ? { held, amount: offer.requirement.amount } : undefined,
+      );
   } catch (error) {
     await abandon().catch(() => undefined);
     throw error;
@@ -497,10 +512,18 @@ export async function crossChainFunding(
  * Settles every other saved attempt to the same destination and payer before this one funds: a
  * completed or refunded operation is forgotten (its USDC, if any, now counts toward the payment),
  * one never claimed moved nothing and is forgotten once abandoned, and one still in flight stops
- * this payment.
+ * this payment. With `covered`, a payment the payer's `held` balance already covers, operations in
+ * flight stop it only when `held` falls short of its `amount` plus what each of their payments
+ * counts on the payer already holding: its amount less the shortfall its bridge delivers.
  */
-async function reconcileEarlier(attempt: AttemptRecord, network: Network) {
+async function reconcileEarlier(
+  attempt: AttemptRecord,
+  network: Network,
+  covered?: { held: bigint; amount: bigint },
+) {
   const store = FileStore.create({ directory: operationsDirectory() });
+  let open: string | undefined;
+  let reserved = 0n;
   for (const earlier of await listAttempts()) {
     if (
       earlier.attemptId === attempt.attemptId ||
@@ -520,7 +543,32 @@ async function reconcileEarlier(attempt: AttemptRecord, network: Network) {
       await removeAttempt(earlier.attemptId);
       continue;
     }
-    throw fundingInFlightError(earlier.attemptId, network);
+    const relies = covered && heldShare(earlier, operation);
+    if (relies === undefined) throw fundingInFlightError(earlier.attemptId, network);
+    open ??= earlier.attemptId;
+    reserved += relies;
+  }
+  if (open && covered && covered.held < covered.amount + reserved)
+    throw fundingInFlightError(open, network);
+}
+
+/**
+ * The part of `earlier`'s payment that its operation does not bridge, which it counts on the payer
+ * already holding: the amount its requirement names less the operation's output, or `undefined`
+ * when its requirement cannot be read or pays in another asset.
+ */
+function heldShare(earlier: AttemptRecord, operation: CrossChain.Operation) {
+  try {
+    const terms: unknown = JSON.parse(earlier.requirementKey);
+    if (!Array.isArray(terms)) return undefined;
+    const [, , , , asset, amount] = terms as unknown[];
+    if (typeof asset !== "string" || typeof amount !== "string" || !/^\d+$/.test(amount))
+      return undefined;
+    if (asset.toLowerCase() !== operation.request.to.asset.toLowerCase()) return undefined;
+    const planned = BigInt(amount);
+    return planned > operation.request.amountOut ? planned - operation.request.amountOut : 0n;
+  } catch {
+    return undefined;
   }
 }
 
