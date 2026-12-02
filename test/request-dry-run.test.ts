@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { Challenge } from "mppx";
 import { Mppx } from "mppx/client";
 import { machineTokenDeployments } from "mppx/tempo";
-import { encodeFunctionResult, erc20Abi, toFunctionSelector, type Hex } from "viem";
+import { encodeFunctionResult, erc20Abi, parseAbi, toFunctionSelector, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { Abis as TempoAbis, Channel as TempoChannel } from "viem/tempo";
 import { afterEach, expect, it, vi } from "vitest";
@@ -194,6 +194,10 @@ const balances: Record<string, bigint> = {
 };
 const balanceOf = toFunctionSelector("balanceOf(address)");
 const getChannelState = toFunctionSelector("getChannelState(bytes32)");
+const merchantSupportedAbi = parseAbi([
+  "function merchantSupported(address merchant) view returns (bool)",
+]);
+const merchantSupported = toFunctionSelector("merchantSupported(address)");
 
 type Read = "ok" | "error" | "stall";
 
@@ -231,6 +235,8 @@ async function rpcFixture(options: {
   closed: string[];
   tokenBalances?: Record<string, bigint>;
   machRead?: Read;
+  machRoute?: "ok" | "revert" | "error";
+  merchantSupported?: boolean;
   rpcChain?: number | "error";
 }) {
   const methods: string[] = [];
@@ -242,22 +248,42 @@ async function rpcFixture(options: {
       const call = JSON.parse(Buffer.concat(chunks).toString()) as {
         id: number;
         method: string;
-        params: [{ to: string; data: Hex }];
+        params: [{ to?: string; data?: Hex; calls?: { to: string; data: Hex }[] }];
       };
       methods.push(call.method);
-      const reply = (result?: Hex) =>
+      const reply = (result?: Hex, error?: { code: number; message: string; data?: Hex }) =>
         res.end(
           JSON.stringify({
             jsonrpc: "2.0",
             id: call.id,
-            ...(result ? { result } : { error: { code: -32000, message: "unavailable" } }),
+            ...(result !== undefined
+              ? { result }
+              : { error: error ?? { code: -32000, message: "unavailable" } }),
           }),
         );
       if (call.method === "eth_chainId")
         return reply(
           options.rpcChain === "error" ? undefined : `0x${(options.rpcChain ?? 4217).toString(16)}`,
         );
-      const { to, data } = call.params[0];
+      if (Array.isArray(call.params[0].calls)) {
+        if (options.machRoute === "revert")
+          return reply(undefined, {
+            code: 3,
+            message: "execution reverted: InsufficientLiquidity()",
+            data: "0xbb55fd27",
+          });
+        if (options.machRoute === "error") return reply();
+        return reply("0x");
+      }
+      const { to = "", data = "0x" } = call.params[0];
+      if (data.startsWith(merchantSupported))
+        return reply(
+          encodeFunctionResult({
+            abi: merchantSupportedAbi,
+            functionName: "merchantSupported",
+            result: options.merchantSupported ?? true,
+          }),
+        );
       if (data.startsWith(balanceOf)) balanceTokens.push(to.toLowerCase());
       const read = data.startsWith(balanceOf)
         ? to.toLowerCase() === machToken
@@ -360,6 +386,8 @@ it.each<{
   balance?: Read;
   tokenBalances?: Record<string, bigint>;
   machRead?: Read;
+  machRoute?: "ok" | "revert" | "error";
+  merchantSupported?: boolean;
   rpcChain?: number | "error";
   balanceTokens?: string[];
   channels?: Read;
@@ -525,6 +553,73 @@ it.each<{
     name: "MACH balance with zero stablecoins (default)",
     challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),
     tokenBalances: { [usdc.toLowerCase()]: 0n, [machToken]: 10_000_000n },
+    expected: {
+      balance: "0",
+      payment_token: null,
+      machine_token_enabled: true,
+      mach: {
+        token: machToken,
+        symbol: "MACH",
+        balance: "10",
+        access_key_limit: null,
+      },
+    },
+  },
+  {
+    name: "MACH balance with zero stablecoins when the MACH route reverts",
+    challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),
+    tokenBalances: { [usdc.toLowerCase()]: 0n, [machToken]: 10_000_000n },
+    machRoute: "revert",
+    expected: {
+      balance: "0",
+      payment_token: null,
+      machine_token_enabled: true,
+      mach: {
+        token: machToken,
+        symbol: "MACH",
+        balance: "10",
+        access_key_limit: null,
+      },
+      funding: {
+        route: "tempo-dex",
+        inputs: [
+          "0x20c0000000000000000000006a37da5c996874be",
+          "0x20c000000000000000000000b9537d11c60e8b50",
+          "0x20c0000000000000000000000000000000000000",
+        ],
+      },
+    },
+  },
+  {
+    name: "MACH balance with zero stablecoins when the swapper rejects the recipient",
+    challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),
+    tokenBalances: { [usdc.toLowerCase()]: 0n, [machToken]: 10_000_000n },
+    merchantSupported: false,
+    expected: {
+      balance: "0",
+      payment_token: null,
+      machine_token_enabled: true,
+      mach: {
+        token: machToken,
+        symbol: "MACH",
+        balance: "10",
+        access_key_limit: null,
+      },
+      funding: {
+        route: "tempo-dex",
+        inputs: [
+          "0x20c0000000000000000000006a37da5c996874be",
+          "0x20c000000000000000000000b9537d11c60e8b50",
+          "0x20c0000000000000000000000000000000000000",
+        ],
+      },
+    },
+  },
+  {
+    name: "MACH balance with zero stablecoins when route simulation hits an inconclusive RPC error",
+    challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),
+    tokenBalances: { [usdc.toLowerCase()]: 0n, [machToken]: 10_000_000n },
+    machRoute: "error",
     expected: {
       balance: "0",
       payment_token: null,
@@ -715,6 +810,8 @@ it.each<{
     closed: row.closed ?? [],
     ...(row.tokenBalances ? { tokenBalances: row.tokenBalances } : {}),
     ...(row.machRead ? { machRead: row.machRead } : {}),
+    ...(row.machRoute ? { machRoute: row.machRoute } : {}),
+    ...(row.merchantSupported !== undefined ? { merchantSupported: row.merchantSupported } : {}),
     ...(row.rpcChain ? { rpcChain: row.rpcChain } : {}),
   });
   const service = await paymentService(row.challenge);
