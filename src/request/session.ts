@@ -1,15 +1,16 @@
 import { Errors } from "incur";
 import { Challenge, Credential, PaymentRequest } from "mppx";
 import { Mppx, session as tempoSession } from "mppx/client";
-import { parseUnits, zeroAddress } from "viem";
+import { parseUnits, zeroAddress, type Address } from "viem";
 import { Actions, Channel as TempoChannel } from "viem/tempo";
 
-import { readOnChainChannel } from "../payment/channel.js";
+import { readGracePeriod, readOnChainChannel } from "../payment/channel.js";
 import { paymentReceipt, receiptTxHash } from "../payment/receipt.js";
 import { requireSessionDescriptor } from "../payment/session-descriptor.js";
 import {
   deleteSessionRecord,
   findReusableSessions,
+  markSessionClosing,
   type PersistedSessionRecord,
   preserveSessionCumulative,
   upsertSessionRecord,
@@ -290,7 +291,7 @@ export async function planSessionPayment(
   options: RequestOptions,
   plan: SessionPlanOptions = {},
 ) {
-  const reusable = await reusableSessionRecord(details, identity, plan);
+  const reusable = await reusableSessionRecord(details, identity, options, plan);
   if (reusable) {
     const signedCumulative =
       maxBigInt(reusable.cumulative_amount, reusable.accepted_cumulative, reusable.server_spent) +
@@ -311,6 +312,7 @@ export async function planSessionPayment(
 async function reusableSessionRecord(
   details: SessionDetails,
   identity: SessionPayer,
+  options: RequestOptions,
   plan: SessionPlanOptions,
 ): Promise<PersistedSessionRecord | undefined> {
   const discard = async (record: PersistedSessionRecord) => {
@@ -327,7 +329,7 @@ async function reusableSessionRecord(
   });
   for (const record of records) {
     if (plan.skipChannelId && record.channel_id.toLowerCase() === plan.skipChannelId.toLowerCase())
-      return undefined;
+      continue;
     // A v2 record without its descriptor can never sign a voucher; try the next one.
     if (
       record.escrow_contract.toLowerCase() === TempoChannel.address.toLowerCase() &&
@@ -347,8 +349,24 @@ async function reusableSessionRecord(
       onChain.token.toLowerCase() !== details.token ||
       onChain.authorizedSigner.toLowerCase() !== identity.signerAddress.toLowerCase()
     ) {
-      await discard(record);
-      return undefined;
+      // Keep a closing channel that still holds refundable deposit so it remains withdrawable.
+      if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
+        if (!plan.dryRun) {
+          const gracePeriod = await readGracePeriod({
+            escrowContract: record.escrow_contract as Address,
+            network: requestNetwork(options),
+          });
+          const closeRequestedAt = Number(onChain.closeRequestedAt);
+          await markSessionClosing(
+            record.channel_id,
+            closeRequestedAt,
+            closeRequestedAt + gracePeriod,
+          );
+        }
+      } else {
+        await discard(record);
+      }
+      continue;
     }
     // The stored deposit can lag the chain, e.g. when a top-up landed but its record update failed.
     return { ...record, deposit: onChain.deposit };
@@ -383,8 +401,11 @@ export async function isSessionInvalidationResponse(response: Response) {
  */
 function sessionDepositRaw(details: SessionDetails, options: RequestOptions) {
   const maxSpend = parseUnits(spendCap(options), 6);
-  const preferred =
-    details.suggestedDeposit ?? (options.maxSpend === undefined ? details.amount : maxSpend);
+  const suggested =
+    details.suggestedDeposit !== undefined
+      ? maxBigInt(details.suggestedDeposit, details.amount)
+      : undefined;
+  const preferred = suggested ?? (options.maxSpend === undefined ? details.amount : maxSpend);
   const deposit = preferred > maxSpend ? maxSpend : preferred;
   if (deposit < details.amount) throw paymentError("Session payment exceeds --max-spend");
   return deposit;

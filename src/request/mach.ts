@@ -1,9 +1,12 @@
 import type { tempo } from "mppx/client";
 import { machineTokenDeployments } from "mppx/tempo";
 import {
+  ContractFunctionRevertedError,
+  encodeFunctionData,
   erc20Abi,
   ExecutionRevertedError,
   HttpRequestError,
+  type HttpTransportConfig,
   isAddress,
   InternalRpcError,
   LimitExceededRpcError,
@@ -11,6 +14,7 @@ import {
   ResourceUnavailableRpcError,
   TimeoutError,
   toFunctionSelector,
+  zeroHash,
   type Address,
 } from "viem";
 import { call, readContract } from "viem/actions";
@@ -38,6 +42,21 @@ export function isMachPaymentToken(token: string | undefined) {
   );
 }
 
+/** Whether `--payment-token` explicitly selected a non-MACH settlement token. */
+export function isExplicitNonMachPaymentToken(token: string | undefined) {
+  return token !== undefined && !isMachPaymentToken(token);
+}
+
+function isMachRouteCalls(calls: readonly { to: Address }[] | undefined, chainId: number) {
+  const deployment = machineTokenDeployments[chainId as keyof typeof machineTokenDeployments];
+  return (
+    deployment !== undefined &&
+    calls?.length === 2 &&
+    calls[0]?.to.toLowerCase() === deployment.token.toLowerCase() &&
+    calls[1]?.to.toLowerCase() === deployment.swap.toLowerCase()
+  );
+}
+
 export type ChargeParameters = NonNullable<Parameters<typeof tempo.charge>[0]>;
 
 /**
@@ -57,13 +76,24 @@ export function machChargeParameters(
     service: MachService;
   },
 ): ChargeParameters {
+  // An explicit non-MACH --payment-token must settle in that token, never via the MACH swapper.
+  // Rejecting the optional MACH route calls lets the SDK skip MACH and run the direct/funded path.
+  if (isExplicitNonMachPaymentToken(options.paymentToken)) {
+    return {
+      resolveAccount({ account, chainId, operation }) {
+        const calls = operation.kind === "executeCalls" ? operation.calls : undefined;
+        if (isMachRouteCalls(calls, chainId))
+          throw paymentError(
+            "MACH settlement is disabled when --payment-token selects another token",
+          );
+        return account;
+      },
+    };
+  }
   if (!isMachPaymentToken(options.paymentToken)) return {};
   const network = requestNetwork(options);
   // machToken refuses a chain without a MACH deployment.
   const token = machToken(network.chainId).toLowerCase();
-  const deployment =
-    machineTokenDeployments[network.chainId as keyof typeof machineTokenDeployments];
-  const swapper = deployment.swap.toLowerCase();
   const { key } = payment;
   const limit = storedAccessKeyLimit(key, token);
   // The SDK resolves the route's calls first, and the direct transfer only once it gives up on
@@ -73,11 +103,7 @@ export function machChargeParameters(
     autoSwap: false,
     async resolveAccount({ account, chainId, operation }) {
       const calls = operation.kind === "executeCalls" ? operation.calls : undefined;
-      const isRoute =
-        chainId === network.chainId &&
-        calls?.length === 2 &&
-        calls[0]?.to.toLowerCase() === token &&
-        calls[1]?.to.toLowerCase() === swapper;
+      const isRoute = chainId === network.chainId && isMachRouteCalls(calls, network.chainId);
       if (isRoute) route = calls;
       // The route needs a key that can spend the MACH and call both contracts. The SDK skips a
       // route this refuses and resolves the direct transfer, which reports it.
@@ -114,16 +140,21 @@ const noMachFallback = "No stablecoin fallback was authorized.";
 
 const machSwapperAbi = parseAbi([
   "function merchantSupported(address merchant) view returns (bool)",
+  "function swapTo(address inputToken,uint256 amount,address targetToken,address recipient,bytes32 memo)",
 ]);
 
 /**
  * Whether the MACH swapper on `chainId` settles to `recipient`: `undefined` without a deployment,
  * for a malformed recipient, or when the read fails.
  */
-export async function machMerchantSupported(chainId: number, recipient: unknown) {
+export async function machMerchantSupported(
+  chainId: number,
+  recipient: unknown,
+  transport?: Pick<HttpTransportConfig, "timeout" | "retryCount">,
+) {
   const swapper = machineTokenDeployments[chainId as keyof typeof machineTokenDeployments]?.swap;
   if (!swapper || typeof recipient !== "string" || !isAddress(recipient)) return undefined;
-  return await createTempoPublicClient(chainId)
+  return await createTempoPublicClient(chainId, transport)
     .readContract({
       address: swapper,
       abi: machSwapperAbi,
@@ -131,6 +162,54 @@ export async function machMerchantSupported(chainId: number, recipient: unknown)
       args: [recipient],
     })
     .catch(() => undefined);
+}
+
+/**
+ * Whether the MACH swap route for `challenge` simulates on `chainId` for `payer`. Returns
+ * `false` only when the route reverts (such as `InsufficientLiquidity()`), so callers can fall
+ * back to stablecoin funding or another machine-enabled offer instead of failing, while
+ * inconclusive RPC failures leave MACH enabled.
+ */
+export async function machRouteSimulates(
+  challenge: { intent: string; request: Record<string, unknown> },
+  chainId: number,
+  payer: Address,
+  transport?: Pick<HttpTransportConfig, "timeout" | "retryCount">,
+) {
+  const deployment = machineTokenDeployments[chainId as keyof typeof machineTokenDeployments];
+  const currency = stringValue(challenge.request.currency);
+  const recipient = stringValue(challenge.request.recipient);
+  const amountRaw = stringValue(challenge.request.amount);
+  if (!deployment || !isAddress(currency) || !isAddress(recipient) || !/^\d+$/.test(amountRaw))
+    return false;
+  const amount = BigInt(amountRaw);
+  if (amount <= 0n) return false;
+  const client = createTempoPublicClient(chainId, transport);
+  if (typeof (client as { request?: unknown }).request !== "function") return true;
+  const calls = [
+    {
+      to: deployment.token as Address,
+      data: encodeFunctionData({
+        abi: erc20Abi,
+        functionName: "approve",
+        args: [deployment.swap as Address, amount],
+      }),
+    },
+    {
+      to: deployment.swap as Address,
+      data: encodeFunctionData({
+        abi: machSwapperAbi,
+        functionName: "swapTo",
+        args: [deployment.token as Address, amount, currency, recipient, zeroHash],
+      }),
+    },
+  ];
+  try {
+    await call(client, { account: payer, calls });
+    return true;
+  } catch (error) {
+    return !isExecutionRevert(error);
+  }
 }
 
 /** The MACH swapper's revert for a recipient it does not settle to. */
@@ -285,7 +364,7 @@ async function machRouteError(options: {
 
 const unsimulatedMachRoutes = new WeakSet<object>();
 
-function unsimulatedMachRoute<T extends Error>(error: T) {
+export function unsimulatedMachRoute<T extends Error>(error: T) {
   unsimulatedMachRoutes.add(error);
   return error;
 }
@@ -315,6 +394,20 @@ function isTransientRpcError(error: unknown) {
       overloaded = true;
   }
   return overloaded;
+}
+
+/** Whether an `eth_call` failure, or any error it wraps, is a confirmed EVM execution revert. */
+function isExecutionRevert(error: unknown) {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (cause instanceof ExecutionRevertedError || cause instanceof ContractFunctionRevertedError)
+      return true;
+    if ((cause as { code?: unknown }).code === ExecutionRevertedError.code) return true;
+    const data = (cause as { data?: unknown }).data;
+    const raw =
+      typeof data === "string" ? data : stringValue((data as { data?: unknown } | undefined)?.data);
+    if (/^0x[0-9a-f]{8,}$/i.test(raw)) return true;
+  }
+  return false;
 }
 
 /**

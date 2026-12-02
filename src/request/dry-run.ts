@@ -24,6 +24,11 @@ import {
   storedAccessKeyLimit,
   walletIdentity,
 } from "./identity.js";
+import {
+  isExplicitNonMachPaymentToken,
+  machMerchantSupported,
+  machRouteSimulates,
+} from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { dryRunRpc, planSessionPayment } from "./session.js";
 import { formatTokenAmount, spendCap } from "./spend.js";
@@ -49,6 +54,7 @@ export async function paymentQuote(
   // The SDK attempts MACH before the advertised token for eligible charges. A quote shows both
   // balances; balance alone cannot prove the route's liquidity, permissions, or simulation.
   const mach =
+    !isExplicitNonMachPaymentToken(options.paymentToken) &&
     challenge.intent === "charge" &&
     amount > 0n &&
     details.machineTokenEnabled === true &&
@@ -94,6 +100,18 @@ export async function paymentQuote(
   // No cap bounds a subscription: an explicit one refuses it before this, and the default skips it.
   const cap = challenge.intent === "subscription" ? undefined : spendCap(options);
   const spend = challenge.intent === "session" ? plan?.signedCumulative : amount;
+  let showFunding = Boolean(funder && balance !== null && balance < amount);
+  if (showFunding && mach && machBalance !== null && machBalance >= amount) {
+    if (payer) {
+      const [supported, simulates] = await Promise.all([
+        machMerchantSupported(chainId, challenge.request.recipient, dryRunRpc),
+        machRouteSimulates(challenge, chainId, payer.address as Address, dryRunRpc),
+      ]);
+      showFunding = supported === false || !simulates;
+    } else {
+      showFunding = false;
+    }
+  }
   return {
     payment_required: true,
     method: challenge.method,
@@ -127,10 +145,7 @@ export async function paymentQuote(
     signer: signer
       ? { address: signer.account.address.toLowerCase(), source: signer.source }
       : { address: null, source: "wallet" },
-    ...(funder &&
-    balance !== null &&
-    balance < amount &&
-    !(mach && machBalance !== null && machBalance >= amount)
+    ...(showFunding && funder
       ? {
           funding: {
             route: funder,

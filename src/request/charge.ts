@@ -28,12 +28,14 @@ import {
 } from "./identity.js";
 import {
   type ChargeParameters,
+  isExplicitNonMachPaymentToken,
   isMachPaymentToken,
   isUnsimulatedMachRoute,
   machChargeParameters,
   type MachService,
   machService,
   runsMachRoute,
+  unsimulatedMachRoute,
 } from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { payEvmAndRetry } from "./evm-charge.js";
@@ -99,7 +101,8 @@ export async function payAndRetryRequest(
     try {
       return await payCharge(attempt.challenge, attempt.response, request, options);
     } catch (error) {
-      if (!isMachPaymentToken(options.paymentToken) || !isUnsimulatedMachRoute(error)) throw error;
+      if (isExplicitNonMachPaymentToken(options.paymentToken) || !isUnsimulatedMachRoute(error))
+        throw error;
       firstError ??= error;
       tried.push(attempt.challenge);
       const next =
@@ -183,7 +186,9 @@ function nextMachCharge(
   }
   for (const offer of offers) {
     if (
+      offer.method !== "tempo" ||
       offer.intent !== "charge" ||
+      getRecord(offer.request.methodDetails).machineTokenEnabled !== true ||
       !supportsPull(offer) ||
       !capped.has(currency(offer)) ||
       failedAtOrBelow(offer) ||
@@ -244,7 +249,15 @@ async function payCharge(
     const credential = await payment
       .createCredential(challengeResponse, prepared.credentialContext as never)
       .catch(async (error: unknown) => {
-        throw (await charge.limitError(error)) ?? error;
+        const resolved = (await charge.limitError(error)) ?? error;
+        if (!prepared.unsimulatedMachRoute) throw resolved;
+        const wrapped =
+          resolved instanceof Errors.IncurError
+            ? resolved
+            : paymentError(
+                sanitizeText(resolved instanceof Error ? resolved.message : String(resolved)),
+              );
+        throw unsimulatedMachRoute(wrapped);
       });
     const paidInit = payment.transport.setCredential(cloneRequestInit(request.init), credential, {
       challenge: selectedChallenge,
@@ -282,9 +295,10 @@ function chargeSettlement(
   const parameters: ChargeParameters = {
     ...mach,
     async resolveAccount(info) {
+      const account = (await mach.resolveAccount?.(info)) ?? info.account;
       const token = info.operation.kind === "executeCalls" ? info.operation.calls?.[0]?.to : null;
       if (token) debited = token.toLowerCase();
-      return (await mach.resolveAccount?.(info)) ?? info.account;
+      return account;
     },
   };
   return {

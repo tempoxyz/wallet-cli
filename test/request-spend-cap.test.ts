@@ -297,6 +297,13 @@ it.each([
     paid: { depositRaw: "2000000" },
   },
   {
+    name: "session suggested deposit below the per-call amount",
+    intent: "session",
+    amount: "100000",
+    suggestedDeposit: "50000",
+    paid: { depositRaw: "100000" },
+  },
+  {
     name: "session without a suggested deposit under the default cap",
     intent: "session",
     amount: "1000",

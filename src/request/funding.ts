@@ -21,7 +21,14 @@ import type { WalletState } from "../wallet/store.js";
 import { challengeAmount } from "./challenge.js";
 import { fundingSetting, parseMaxSlippageBps } from "./funding-mode.js";
 import { accessKeySpendLimit, requestNetwork } from "./identity.js";
-import { isMachPaymentToken, machCandidate, machMerchantSupported } from "./mach.js";
+import {
+  isExplicitNonMachPaymentToken,
+  isMachPaymentToken,
+  machCandidate,
+  machMerchantSupported,
+  machRouteSimulates,
+  unsimulatedMachRoute,
+} from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { MaxSpendExceededError, spendCap } from "./spend.js";
 
@@ -156,17 +163,28 @@ export async function checkCharge(offer: Challenge.Challenge, options: RequestOp
 }
 
 /**
- * Whether `payer` holds enough of the MACH the SDK tries first for `challenge`, to a recipient the
- * MACH swapper settles to: one it does not support fails the route whatever the balance.
+ * Whether `payer` can settle `challenge` through MACH: `covered` when MACH covers the amount,
+ * the swapper supports the recipient, and the swap route simulates; `unsimulated` when MACH
+ * balance and merchant support pass but the swap route reverts (e.g. insufficient DEX liquidity);
+ * `not-covered` otherwise or when `--payment-token` explicitly selected a non-MACH token.
  */
-async function machCovers(challenge: Challenge.Challenge, options: RequestOptions, payer: string) {
+async function machCoverage(
+  challenge: Challenge.Challenge,
+  options: RequestOptions,
+  payer: string,
+): Promise<"covered" | "unsimulated" | "not-covered"> {
+  if (isExplicitNonMachPaymentToken(options.paymentToken)) return "not-covered";
   const { chainId } = requestNetwork(options);
   const amount = challengeAmount(challenge);
   const mach = machCandidate(challenge, chainId, amount);
-  if (!mach) return false;
+  if (!mach) return "not-covered";
   const held = await tokenBalance(chainId, mach, payer as Address).catch(() => 0n);
-  if (held < amount) return false;
-  return (await machMerchantSupported(chainId, challenge.request.recipient)) !== false;
+  if (held < amount) return "not-covered";
+  if ((await machMerchantSupported(chainId, challenge.request.recipient)) === false)
+    return "not-covered";
+  return (await machRouteSimulates(challenge, chainId, payer as Address))
+    ? "covered"
+    : "unsimulated";
 }
 
 /** Plans and prepares a charge for `payer`; no credential is created without it. */
@@ -182,18 +200,28 @@ export async function prepareCharge(
   // stablecoins for the advertised token would spend them for nothing, or refuse a payable charge.
   // A subscription signs only a recurring key authorization and moves nothing now, so nothing is
   // funded; a balance below one period's amount must not refuse it.
+  const coverage =
+    challenge.intent === "subscription" || isMachPaymentToken(options.paymentToken)
+      ? "not-covered"
+      : await machCoverage(challenge, options, payer.address);
   const funders =
-    challenge.intent === "subscription" || (await machCovers(challenge, options, payer.address))
+    challenge.intent === "subscription" ||
+    isMachPaymentToken(options.paymentToken) ||
+    coverage === "covered"
       ? []
       : chargeFunders(options, payer);
   try {
-    return await planAndFund(challenge, {
+    const prepared = await planAndFund(challenge, {
       ...funding,
       policy,
       funders,
       payer: payer.address,
     });
+    return { ...prepared, unsimulatedMachRoute: coverage === "unsimulated" };
   } catch (error) {
-    throw report(error);
+    const reported = report(error);
+    if (coverage === "unsimulated" && reported instanceof Error)
+      throw unsimulatedMachRoute(reported);
+    throw reported;
   }
 }
