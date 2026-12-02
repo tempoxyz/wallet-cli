@@ -479,6 +479,19 @@ describe("Tempo DEX funding", () => {
     expect(credentialContexts).toEqual([{ autoSwap: false }]);
   });
 
+  it("funds a machine-enabled charge from stablecoins when --payment-token selects a non-MACH token", async () => {
+    const mach = "0x20c000000000000000000000f37de3740adec032";
+    await wallet();
+    balances.set(usdcE, 0n).set(ousd, 5_000_000n).set(mach, 1_000_000n);
+    const paid = await service(usdcE, "10000", { machineTokenEnabled: true });
+
+    await run(["--payment-token", "USDC.e"], paid.url);
+
+    expect(paid.paid()).toBe(1);
+    const [context] = credentialContexts as { autoSwap: { tokenIn: string[] } }[];
+    expect(context!.autoSwap.tokenIn.map((token) => token.toLowerCase())).toEqual([ousd]);
+  });
+
   it("still funds a machine-enabled charge whose recipient the MACH swapper does not support", async () => {
     // MACH covers the amount, but the swapper refuses the recipient, so the SDK pays directly.
     const mach = "0x20c000000000000000000000f37de3740adec032";

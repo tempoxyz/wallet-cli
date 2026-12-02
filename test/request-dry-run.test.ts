@@ -521,14 +521,13 @@ it.each<{
       },
     },
   },
-  ...[[], ["--payment-token", "USDC.e"]].map((args) => ({
-    name: `MACH balance with zero stablecoins (${args.join(" ") || "default"})`,
+  {
+    name: "MACH balance with zero stablecoins (default)",
     challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),
-    args,
     tokenBalances: { [usdc.toLowerCase()]: 0n, [machToken]: 10_000_000n },
     expected: {
       balance: "0",
-      payment_token: args.length ? usdc.toLowerCase() : null,
+      payment_token: null,
       machine_token_enabled: true,
       mach: {
         token: machToken,
@@ -537,7 +536,28 @@ it.each<{
         access_key_limit: null,
       },
     },
-  })),
+  },
+  {
+    name: "explicit non-MACH --payment-token with zero stablecoins and MACH balance",
+    challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),
+    args: ["--payment-token", "USDC.e"],
+    tokenBalances: { [usdc.toLowerCase()]: 0n, [machToken]: 10_000_000n },
+    balanceTokens: [usdc.toLowerCase()],
+    expected: {
+      balance: "0",
+      payment_token: usdc.toLowerCase(),
+      machine_token_enabled: true,
+      mach: null,
+      funding: {
+        route: "tempo-dex",
+        inputs: [
+          "0x20c0000000000000000000006a37da5c996874be",
+          "0x20c000000000000000000000b9537d11c60e8b50",
+          "0x20c0000000000000000000000000000000000000",
+        ],
+      },
+    },
+  },
   {
     name: "an automatic MACH offer with insufficient MACH still shows the stablecoin balance",
     challenge: offer("charge", { methodDetails: { chainId: 4217, machineTokenEnabled: true } }),

@@ -157,6 +157,18 @@ export async function updateSessionReceipt(options: {
     WHERE LOWER(channel_id) = LOWER(${sqlString(options.channelId)})`);
 }
 
+/**
+ * Marks a stored session closing once the chain shows its close was requested, keeping its record
+ * and descriptor available for finalization and withdrawal.
+ */
+export async function markSessionClosing(channelId: string, closeRequestedAt: number) {
+  await ensureChannelsTable();
+  await runSql(`UPDATE channels SET
+    state = 'closing',
+    close_requested_at = MAX(close_requested_at, ${closeRequestedAt})
+    WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
+}
+
 export async function deleteSessionRecord(channelId: string) {
   await ensureChannelsTable();
   // The channel may still hold a deposit, so the payer's next channel discovery on its escrow

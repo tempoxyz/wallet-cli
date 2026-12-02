@@ -24,6 +24,7 @@ import {
   storedAccessKeyLimit,
   walletIdentity,
 } from "./identity.js";
+import { isExplicitNonMachPaymentToken } from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { dryRunRpc, planSessionPayment } from "./session.js";
 import { formatTokenAmount, spendCap } from "./spend.js";
@@ -49,6 +50,7 @@ export async function paymentQuote(
   // The SDK attempts MACH before the advertised token for eligible charges. A quote shows both
   // balances; balance alone cannot prove the route's liquidity, permissions, or simulation.
   const mach =
+    !isExplicitNonMachPaymentToken(options.paymentToken) &&
     challenge.intent === "charge" &&
     amount > 0n &&
     details.machineTokenEnabled === true &&

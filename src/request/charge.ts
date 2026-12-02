@@ -28,6 +28,7 @@ import {
 } from "./identity.js";
 import {
   type ChargeParameters,
+  isExplicitNonMachPaymentToken,
   isMachPaymentToken,
   isUnsimulatedMachRoute,
   machChargeParameters,
@@ -99,7 +100,8 @@ export async function payAndRetryRequest(
     try {
       return await payCharge(attempt.challenge, attempt.response, request, options);
     } catch (error) {
-      if (!isMachPaymentToken(options.paymentToken) || !isUnsimulatedMachRoute(error)) throw error;
+      if (isExplicitNonMachPaymentToken(options.paymentToken) || !isUnsimulatedMachRoute(error))
+        throw error;
       firstError ??= error;
       tried.push(attempt.challenge);
       const next =
@@ -183,7 +185,9 @@ function nextMachCharge(
   }
   for (const offer of offers) {
     if (
+      offer.method !== "tempo" ||
       offer.intent !== "charge" ||
+      getRecord(offer.request.methodDetails).machineTokenEnabled !== true ||
       !supportsPull(offer) ||
       !capped.has(currency(offer)) ||
       failedAtOrBelow(offer) ||
@@ -282,9 +286,10 @@ function chargeSettlement(
   const parameters: ChargeParameters = {
     ...mach,
     async resolveAccount(info) {
+      const account = (await mach.resolveAccount?.(info)) ?? info.account;
       const token = info.operation.kind === "executeCalls" ? info.operation.calls?.[0]?.to : null;
       if (token) debited = token.toLowerCase();
-      return (await mach.resolveAccount?.(info)) ?? info.account;
+      return account;
     },
   };
   return {

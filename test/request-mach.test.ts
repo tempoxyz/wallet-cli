@@ -4,6 +4,8 @@ import { Challenge, Credential } from "mppx";
 import { machineTokenDeployments } from "mppx/tempo";
 import {
   decodeFunctionData,
+  encodeFunctionResult,
+  erc20Abi,
   ExecutionRevertedError,
   InternalRpcError,
   LimitExceededRpcError,
@@ -967,6 +969,102 @@ it("uses MACH automatically for an ordinary machine-enabled charge", async () =>
       },
     },
   });
+  expect(
+    sdkCalls(vi.mocked(prepareTransactionRequest).mock.calls[0]![1]).map((item) => item.to),
+  ).toEqual([deployment.token, deployment.swap]);
+});
+
+it.each([
+  ["USDC.e", usdcToken],
+  [usdcToken, usdcToken],
+])(
+  "settles in the requested token when --payment-token %s is explicit on a machine-enabled charge",
+  async (flagToken, expectedToken) => {
+    const first = offer({ currency: ousdToken }, { id: "ousd" });
+    const second = offer({ currency: expectedToken }, { id: "usdce" });
+    const service = await server([first, second]);
+    let stderr = "";
+
+    await runRequest(["--payment-token", flagToken, "--max-spend", "0.015", service.url], {
+      stdout: { write: () => true },
+      stderr: { write: ((chunk: string) => ((stderr += chunk), true)) as never },
+    });
+
+    expect(service.paid).toHaveLength(1);
+    expect(Credential.deserialize(service.paid[0]!).challenge).toEqual(second);
+    expect(
+      sdkCalls(vi.mocked(prepareTransactionRequest).mock.calls[0]![1]).map((item) =>
+        item.to.toLowerCase(),
+      ),
+    ).toEqual([expectedToken.toLowerCase()]);
+    expect(stderr).toContain("USDC.e");
+    expect(stderr).not.toContain("MACH");
+  },
+);
+
+it("falls back to the next machine-enabled offer in auto mode when only MACH covers the charge and the first book is dry", async () => {
+  const swapAbi = parseAbi([
+    "function swapTo(address inputToken,uint256 amount,address targetToken,address recipient,bytes32 memo)",
+  ]);
+  const merchantSupportedAbi = parseAbi([
+    "function merchantSupported(address merchant) view returns (bool)",
+  ]);
+  const rpc = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body) as {
+      id: number;
+      method: string;
+      params?: [{ to?: string; data?: `0x${string}` }];
+    };
+    let result: unknown = "0x1079";
+    if (method === "eth_call") {
+      const to = params?.[0]?.to?.toLowerCase();
+      if (to === deployment.swap.toLowerCase())
+        result = encodeFunctionResult({
+          abi: merchantSupportedAbi,
+          functionName: "merchantSupported",
+          result: true,
+        });
+      else
+        result = encodeFunctionResult({
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          result: to === deployment.token.toLowerCase() ? 1_000_000n : 0n,
+        });
+    }
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  servers.push(rpc);
+  await new Promise<void>((resolve) => rpc.listen(0, "127.0.0.1", resolve));
+  const rpcAddr = rpc.address();
+  if (!rpcAddr || typeof rpcAddr === "string") throw new Error("Expected rpc address");
+  const rpcUrl = `http://127.0.0.1:${rpcAddr.port}`;
+  vi.unstubAllGlobals();
+  vi.stubEnv("TEMPO_RPC_URL", rpcUrl);
+  vi.mocked(readContract).mockImplementation(async (_client, parameters) => {
+    if (parameters.functionName === "merchantSupported") return true;
+    const address = String(parameters.address).toLowerCase();
+    return address === deployment.token.toLowerCase() ? 1_000_000n : 0n;
+  });
+  vi.mocked(call).mockImplementation(async (_client, parameters) => {
+    const calls = (parameters as { calls?: { data: `0x${string}` }[] }).calls;
+    const swap = calls?.[1] && decodeFunctionData({ abi: swapAbi, data: calls[1].data });
+    const target = String(swap?.args[2] ?? "").toLowerCase();
+    if (target === ousdToken.toLowerCase()) throw new Error("InsufficientLiquidity()");
+    return { data: "0x" };
+  });
+  const first = offer({ currency: ousdToken }, { id: "first" });
+  const second = offer({ currency: usdcToken }, { id: "second" });
+  const service = await server([first, second]);
+
+  await runRequest(["--max-spend", "0.015", service.url], {
+    stdout: { write: () => true },
+  });
+
+  expect(service.paid).toHaveLength(1);
+  expect(Credential.deserialize(service.paid[0]!).challenge).toEqual(second);
   expect(
     sdkCalls(vi.mocked(prepareTransactionRequest).mock.calls[0]![1]).map((item) => item.to),
   ).toEqual([deployment.token, deployment.swap]);

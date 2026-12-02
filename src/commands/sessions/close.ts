@@ -590,7 +590,8 @@ async function closeSessionCooperatively(options: {
 
   const chain = options.network.chainId;
   const challenge =
-    (await refreshSessionChallenge(closeUrl)) ?? storedSessionChallenge(options.record);
+    (await refreshSessionChallenge(closeUrl, options.record)) ??
+    storedSessionChallenge(options.record);
   if (!challenge)
     throw paymentError("cooperative close requires a stored or fresh session payment challenge");
 
@@ -620,27 +621,37 @@ async function closeSessionCooperatively(options: {
           signer,
         }),
       };
-  const authorization = Credential.serialize({
-    challenge,
-    payload,
-    source: credentialSource(options.record.payer, chain),
-  });
-
-  // Follow redirects only on the close URL's origin: fetch keeps a credential in
-  // Payment-Authorization across origins, so a redirect elsewhere fails the close instead.
-  const { response } = await fetchWithRedirects(
-    {
-      init: {
-        headers: { [Challenge.credentialHeader(challenge)]: authorization },
-        method: "POST",
-        redirect: "manual",
+  const sendClose = async (targetChallenge: Challenge.Challenge) => {
+    const authorization = Credential.serialize({
+      challenge: targetChallenge,
+      payload,
+      source: credentialSource(options.record.payer, chain),
+    });
+    // Follow redirects only on the close URL's origin: fetch keeps a credential in
+    // Payment-Authorization across origins, so a redirect elsewhere fails the close instead.
+    const { response } = await fetchWithRedirects(
+      {
+        init: {
+          headers: { [Challenge.credentialHeader(targetChallenge)]: authorization },
+          method: "POST",
+          redirect: "manual",
+        },
+        url: closeUrl,
       },
-      url: closeUrl,
-    },
-    { followRedirects: true },
-    fetch,
-    true,
-  );
+      { followRedirects: true },
+      fetch,
+      true,
+    );
+    return response;
+  };
+  let response = await sendClose(challenge);
+  if (response.status === 402) {
+    const fresh = matchingSessionChallenge(
+      response.headers.get("www-authenticate"),
+      options.record,
+    );
+    if (fresh && fresh.id !== challenge.id) response = await sendClose(fresh);
+  }
   if (!response.ok) {
     const body = sanitizeText(await response.text().catch(() => ""));
     throw walletError({
@@ -765,20 +776,42 @@ async function precompileClosePayload(options: {
   };
 }
 
-async function refreshSessionChallenge(url: string) {
+async function refreshSessionChallenge(url: string, record: ChannelRecord) {
   try {
-    const response = await fetch(url, { method: "POST" });
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "accept-payment": "tempo/session" },
+    });
     if (response.status !== 402) return null;
-    const header = response.headers.get("www-authenticate");
-    if (!header) return null;
+    return matchingSessionChallenge(response.headers.get("www-authenticate"), record);
+  } catch {
+    return null;
+  }
+}
+
+function matchingSessionChallenge(header: string | null, record: ChannelRecord) {
+  if (!header) return null;
+  try {
     return (
-      Challenge.deserializeList(header).find(
-        (challenge) => isSessionChallenge(challenge) && hasSupportedCredentialHeader(challenge),
+      Challenge.deserializeList(header).find((challenge) =>
+        matchesSessionRecord(challenge, record),
       ) ?? null
     );
   } catch {
     return null;
   }
+}
+
+function matchesSessionRecord(challenge: Challenge.Challenge, record: ChannelRecord) {
+  if (!isSessionChallenge(challenge) || !hasSupportedCredentialHeader(challenge)) return false;
+  const request = challenge.request as Record<string, unknown>;
+  const methodDetails = getRecord(request.methodDetails);
+  const currency = stringValue(request.currency).toLowerCase();
+  if (currency !== record.token.toLowerCase()) return false;
+  if (typeof methodDetails.chainId === "number" && methodDetails.chainId !== record.chain_id)
+    return false;
+  const protocol = stringValue(methodDetails.sessionProtocol) || "v1";
+  return protocol === record.session_protocol;
 }
 
 function storedSessionChallenge(record: ChannelRecord) {

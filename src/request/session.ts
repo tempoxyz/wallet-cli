@@ -10,6 +10,7 @@ import { requireSessionDescriptor } from "../payment/session-descriptor.js";
 import {
   deleteSessionRecord,
   findReusableSessions,
+  markSessionClosing,
   type PersistedSessionRecord,
   preserveSessionCumulative,
   upsertSessionRecord,
@@ -327,7 +328,7 @@ async function reusableSessionRecord(
   });
   for (const record of records) {
     if (plan.skipChannelId && record.channel_id.toLowerCase() === plan.skipChannelId.toLowerCase())
-      return undefined;
+      continue;
     // A v2 record without its descriptor can never sign a voucher; try the next one.
     if (
       record.escrow_contract.toLowerCase() === TempoChannel.address.toLowerCase() &&
@@ -347,8 +348,14 @@ async function reusableSessionRecord(
       onChain.token.toLowerCase() !== details.token ||
       onChain.authorizedSigner.toLowerCase() !== identity.signerAddress.toLowerCase()
     ) {
-      await discard(record);
-      return undefined;
+      // Keep a closing channel that still holds refundable deposit so it remains withdrawable.
+      if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
+        if (!plan.dryRun)
+          await markSessionClosing(record.channel_id, Number(onChain.closeRequestedAt));
+      } else {
+        await discard(record);
+      }
+      continue;
     }
     // The stored deposit can lag the chain, e.g. when a top-up landed but its record update failed.
     return { ...record, deposit: onChain.deposit };
@@ -383,8 +390,11 @@ export async function isSessionInvalidationResponse(response: Response) {
  */
 function sessionDepositRaw(details: SessionDetails, options: RequestOptions) {
   const maxSpend = parseUnits(spendCap(options), 6);
-  const preferred =
-    details.suggestedDeposit ?? (options.maxSpend === undefined ? details.amount : maxSpend);
+  const suggested =
+    details.suggestedDeposit !== undefined
+      ? maxBigInt(details.suggestedDeposit, details.amount)
+      : undefined;
+  const preferred = suggested ?? (options.maxSpend === undefined ? details.amount : maxSpend);
   const deposit = preferred > maxSpend ? maxSpend : preferred;
   if (deposit < details.amount) throw paymentError("Session payment exceeds --max-spend");
   return deposit;
