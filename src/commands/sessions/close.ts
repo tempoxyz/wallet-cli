@@ -649,8 +649,9 @@ async function closeSessionCooperatively(options: {
     const fresh = matchingSessionChallenge(
       response.headers.get("www-authenticate"),
       options.record,
+      challenge.id,
     );
-    if (fresh && fresh.id !== challenge.id) response = await sendClose(fresh);
+    if (fresh) response = await sendClose(fresh);
   }
   if (!response.ok) {
     const body = sanitizeText(await response.text().catch(() => ""));
@@ -789,12 +790,18 @@ async function refreshSessionChallenge(url: string, record: ChannelRecord) {
   }
 }
 
-function matchingSessionChallenge(header: string | null, record: ChannelRecord) {
+function matchingSessionChallenge(
+  header: string | null,
+  record: ChannelRecord,
+  excludeId?: string,
+) {
   if (!header) return null;
   try {
     return (
-      Challenge.deserializeList(header).find((challenge) =>
-        matchesSessionRecord(challenge, record),
+      Challenge.deserializeList(header).find(
+        (challenge) =>
+          (excludeId === undefined || challenge.id !== excludeId) &&
+          matchesSessionRecord(challenge, record),
       ) ?? null
     );
   } catch {

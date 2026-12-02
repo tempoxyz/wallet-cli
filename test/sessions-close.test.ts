@@ -990,6 +990,69 @@ describe("--cooperative", () => {
     expect(sentChallengeIds).toEqual(["close-test", "fresh-close-challenge"]);
   });
 
+  it("retries cooperative close with a fresh challenge even when the 402 lists the submitted challenge first", async () => {
+    await writeWalletState(stateFor(mainnet));
+    await saveSession(channelId, mainnet, {
+      challenge_echo: sessionChallenge(),
+      ...v2Session,
+    });
+    const stale = Challenge.from({
+      id: "close-test",
+      realm: origin,
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000",
+        currency: usdcToken,
+        recipient: testWallet2,
+        methodDetails: { chainId: mainnet, sessionProtocol: "v2" },
+      },
+    });
+    const fresh = Challenge.from({
+      id: "fresh-second-challenge",
+      realm: origin,
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000",
+        currency: usdcToken,
+        recipient: testWallet2,
+        methodDetails: { chainId: mainnet, sessionProtocol: "v2" },
+      },
+    });
+    const sentChallengeIds: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get("Authorization");
+        if (!auth) return new Response(null, { status: 503 });
+        const id = Credential.deserialize(auth).challenge.id;
+        sentChallengeIds.push(id);
+        if (id !== fresh.id)
+          return new Response(null, {
+            status: 402,
+            headers: {
+              "www-authenticate": [stale, fresh].map(Challenge.serialize).join(", "),
+            },
+          });
+        return new Response(null, { status: 204 });
+      }),
+    );
+    mocks.readContract.mockImplementation(async ({ functionName }: { functionName: string }) =>
+      functionName === "CLOSE_GRACE_PERIOD"
+        ? 900n
+        : precompileState(sentChallengeIds.includes(fresh.id) ? 0n : 10_000n),
+    );
+    mocks.getLogs.mockImplementation(async () =>
+      sentChallengeIds.includes(fresh.id) ? [channelClosedLog()] : [],
+    );
+
+    const result = await closeSessions({ cooperative: true, target: channelId });
+
+    expect(result).toMatchObject({ closed: 1, failed: 0 });
+    expect(sentChallengeIds).toEqual(["close-test", "fresh-second-challenge"]);
+  });
+
   it("keeps a closing channel record instead of deleting it when a later request opens a new channel", async () => {
     await writeWalletState(stateFor(mainnet));
     const challenge = Challenge.from({
@@ -1039,9 +1102,66 @@ describe("--cooperative", () => {
             channel_id: channelId,
             state: "closing",
             close_requested_at: now - 60,
+            grace_ready_at: now - 60 + 900,
             descriptor_json: v2Session.descriptor_json,
           }),
           expect.objectContaining({ channel_id: otherChannelId, state: "active" }),
+        ]),
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("marks a past-grace closing channel finalizable without requiring a separate sync", async () => {
+    await writeWalletState(stateFor(mainnet));
+    const challenge = Challenge.from({
+      id: "closing-past-grace-test",
+      realm: "service",
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000",
+        currency: usdcToken,
+        methodDetails: { chainId: mainnet, sessionProtocol: "v2" },
+        recipient: testWallet2,
+      },
+    });
+    const server = createServer((request, response) => {
+      if (request.headers.authorization) {
+        response.statusCode = 200;
+        response.end();
+        return;
+      }
+      response.writeHead(402, { "www-authenticate": Challenge.serialize(challenge) });
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Missing server address");
+    const service = `http://127.0.0.1:${address.port}`;
+    try {
+      await saveSession(channelId, mainnet, {
+        ...v2Session,
+        origin: service,
+        request_url: `${service}/session`,
+        challenge_echo: JSON.stringify(challenge),
+      });
+      mockEscrow({ [channelId]: precompileState(10_000n, now - 1_000) });
+      mocks.createCredential.mockResolvedValue(
+        Credential.serialize({ challenge, payload: { channelId: otherChannelId } }),
+      );
+
+      await runRequest([`${service}/paid`], { stdout: { write: () => true } as never });
+
+      const listed = await listSessions({ network: "mainnet" });
+      expect(listed.sessions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            channel_id: channelId,
+            status: "finalizable",
+          }),
         ]),
       );
     } finally {

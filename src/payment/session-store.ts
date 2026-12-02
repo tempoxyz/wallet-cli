@@ -161,11 +161,16 @@ export async function updateSessionReceipt(options: {
  * Marks a stored session closing once the chain shows its close was requested, keeping its record
  * and descriptor available for finalization and withdrawal.
  */
-export async function markSessionClosing(channelId: string, closeRequestedAt: number) {
+export async function markSessionClosing(
+  channelId: string,
+  closeRequestedAt: number,
+  graceReadyAt: number,
+) {
   await ensureChannelsTable();
   await runSql(`UPDATE channels SET
     state = 'closing',
-    close_requested_at = MAX(close_requested_at, ${closeRequestedAt})
+    close_requested_at = MAX(close_requested_at, ${closeRequestedAt}),
+    grace_ready_at = MAX(grace_ready_at, ${graceReadyAt})
     WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
 }
 

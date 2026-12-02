@@ -35,6 +35,7 @@ import {
   type MachService,
   machService,
   runsMachRoute,
+  unsimulatedMachRoute,
 } from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { payEvmAndRetry } from "./evm-charge.js";
@@ -248,7 +249,15 @@ async function payCharge(
     const credential = await payment
       .createCredential(challengeResponse, prepared.credentialContext as never)
       .catch(async (error: unknown) => {
-        throw (await charge.limitError(error)) ?? error;
+        const resolved = (await charge.limitError(error)) ?? error;
+        if (!prepared.unsimulatedMachRoute) throw resolved;
+        const wrapped =
+          resolved instanceof Errors.IncurError
+            ? resolved
+            : paymentError(
+                sanitizeText(resolved instanceof Error ? resolved.message : String(resolved)),
+              );
+        throw unsimulatedMachRoute(wrapped);
       });
     const paidInit = payment.transport.setCredential(cloneRequestInit(request.init), credential, {
       challenge: selectedChallenge,

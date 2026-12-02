@@ -1,10 +1,10 @@
 import { Errors } from "incur";
 import { Challenge, Credential, PaymentRequest } from "mppx";
 import { Mppx, session as tempoSession } from "mppx/client";
-import { parseUnits, zeroAddress } from "viem";
+import { parseUnits, zeroAddress, type Address } from "viem";
 import { Actions, Channel as TempoChannel } from "viem/tempo";
 
-import { readOnChainChannel } from "../payment/channel.js";
+import { readGracePeriod, readOnChainChannel } from "../payment/channel.js";
 import { paymentReceipt, receiptTxHash } from "../payment/receipt.js";
 import { requireSessionDescriptor } from "../payment/session-descriptor.js";
 import {
@@ -291,7 +291,7 @@ export async function planSessionPayment(
   options: RequestOptions,
   plan: SessionPlanOptions = {},
 ) {
-  const reusable = await reusableSessionRecord(details, identity, plan);
+  const reusable = await reusableSessionRecord(details, identity, options, plan);
   if (reusable) {
     const signedCumulative =
       maxBigInt(reusable.cumulative_amount, reusable.accepted_cumulative, reusable.server_spent) +
@@ -312,6 +312,7 @@ export async function planSessionPayment(
 async function reusableSessionRecord(
   details: SessionDetails,
   identity: SessionPayer,
+  options: RequestOptions,
   plan: SessionPlanOptions,
 ): Promise<PersistedSessionRecord | undefined> {
   const discard = async (record: PersistedSessionRecord) => {
@@ -350,8 +351,18 @@ async function reusableSessionRecord(
     ) {
       // Keep a closing channel that still holds refundable deposit so it remains withdrawable.
       if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
-        if (!plan.dryRun)
-          await markSessionClosing(record.channel_id, Number(onChain.closeRequestedAt));
+        if (!plan.dryRun) {
+          const gracePeriod = await readGracePeriod({
+            escrowContract: record.escrow_contract as Address,
+            network: requestNetwork(options),
+          });
+          const closeRequestedAt = Number(onChain.closeRequestedAt);
+          await markSessionClosing(
+            record.channel_id,
+            closeRequestedAt,
+            closeRequestedAt + gracePeriod,
+          );
+        }
       } else {
         await discard(record);
       }

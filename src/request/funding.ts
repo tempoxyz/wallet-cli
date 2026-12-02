@@ -211,12 +211,13 @@ export async function prepareCharge(
       ? []
       : chargeFunders(options, payer);
   try {
-    return await planAndFund(challenge, {
+    const prepared = await planAndFund(challenge, {
       ...funding,
       policy,
       funders,
       payer: payer.address,
     });
+    return { ...prepared, unsimulatedMachRoute: coverage === "unsimulated" };
   } catch (error) {
     const reported = report(error);
     if (coverage === "unsimulated" && reported instanceof Error)
