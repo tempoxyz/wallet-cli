@@ -26,6 +26,8 @@ import {
   sessionsCloseCommandOutput,
   sessionsCloseOptions,
 } from "../../schemas/sessions.js";
+import { hasSupportedCredentialHeader } from "../../request/challenge.js";
+import { fetchWithRedirects } from "../../request/fetch.js";
 import { globalAlias, type cliGlobals } from "../../schemas/shared.js";
 import { escrowAbi } from "../../shared/constants.js";
 import {
@@ -368,10 +370,17 @@ async function closeTargets(
     hasLogin,
   }: { dryRun?: boolean; hasLogin?: ((chainId: number) => boolean) | undefined } = {},
 ) {
-  if (options.target && !options.all && !options.orphaned)
+  if (options.target && !options.all && !options.orphaned) {
+    const channelId = isChannelId(options.target) ? options.target.toLowerCase() : undefined;
+    const stored = await readChannelRecords();
+    // A channel another client opened with this wallet has no record until discovery stores it.
+    const records =
+      channelId && !stored.some((record) => record.channel_id === channelId)
+        ? await discoverAndPersistOrphanedChannels(network)
+        : stored;
     return targetRecords(
       options.target,
-      await readChannelRecords(),
+      records,
       network,
       [
         ...(options.finalize ? ["--finalize"] : []),
@@ -382,6 +391,7 @@ async function closeTargets(
       ],
       hasLogin,
     );
+  }
 
   const local = (await discoverAndPersistOrphanedChannels(network)).filter(
     (record) => record.chain_id === network.chainId,
@@ -580,7 +590,8 @@ async function closeSessionCooperatively(options: {
 
   const chain = options.network.chainId;
   const challenge =
-    (await refreshSessionChallenge(closeUrl)) ?? storedSessionChallenge(options.record);
+    (await refreshSessionChallenge(closeUrl, options.record)) ??
+    storedSessionChallenge(options.record);
   if (!challenge)
     throw paymentError("cooperative close requires a stored or fresh session payment challenge");
 
@@ -610,16 +621,38 @@ async function closeSessionCooperatively(options: {
           signer,
         }),
       };
-  const authorization = Credential.serialize({
-    challenge,
-    payload,
-    source: credentialSource(options.record.payer, chain),
-  });
-
-  const response = await fetch(closeUrl, {
-    method: "POST",
-    headers: { Authorization: authorization },
-  });
+  const sendClose = async (targetChallenge: Challenge.Challenge) => {
+    const authorization = Credential.serialize({
+      challenge: targetChallenge,
+      payload,
+      source: credentialSource(options.record.payer, chain),
+    });
+    // Follow redirects only on the close URL's origin: fetch keeps a credential in
+    // Payment-Authorization across origins, so a redirect elsewhere fails the close instead.
+    const { response } = await fetchWithRedirects(
+      {
+        init: {
+          headers: { [Challenge.credentialHeader(targetChallenge)]: authorization },
+          method: "POST",
+          redirect: "manual",
+        },
+        url: closeUrl,
+      },
+      { followRedirects: true },
+      fetch,
+      true,
+    );
+    return response;
+  };
+  let response = await sendClose(challenge);
+  if (response.status === 402) {
+    const fresh = matchingSessionChallenge(
+      response.headers.get("www-authenticate"),
+      options.record,
+      challenge.id,
+    );
+    if (fresh) response = await sendClose(fresh);
+  }
   if (!response.ok) {
     const body = sanitizeText(await response.text().catch(() => ""));
     throw walletError({
@@ -744,16 +777,48 @@ async function precompileClosePayload(options: {
   };
 }
 
-async function refreshSessionChallenge(url: string) {
+async function refreshSessionChallenge(url: string, record: ChannelRecord) {
   try {
-    const response = await fetch(url, { method: "POST" });
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "accept-payment": "tempo/session" },
+    });
     if (response.status !== 402) return null;
-    const header = response.headers.get("www-authenticate");
-    if (!header) return null;
-    return Challenge.deserializeList(header).find(isSessionChallenge) ?? null;
+    return matchingSessionChallenge(response.headers.get("www-authenticate"), record);
   } catch {
     return null;
   }
+}
+
+function matchingSessionChallenge(
+  header: string | null,
+  record: ChannelRecord,
+  excludeId?: string,
+) {
+  if (!header) return null;
+  try {
+    return (
+      Challenge.deserializeList(header).find(
+        (challenge) =>
+          (excludeId === undefined || challenge.id !== excludeId) &&
+          matchesSessionRecord(challenge, record),
+      ) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function matchesSessionRecord(challenge: Challenge.Challenge, record: ChannelRecord) {
+  if (!isSessionChallenge(challenge) || !hasSupportedCredentialHeader(challenge)) return false;
+  const request = challenge.request as Record<string, unknown>;
+  const methodDetails = getRecord(request.methodDetails);
+  const currency = stringValue(request.currency).toLowerCase();
+  if (currency !== record.token.toLowerCase()) return false;
+  if (typeof methodDetails.chainId === "number" && methodDetails.chainId !== record.chain_id)
+    return false;
+  const protocol = stringValue(methodDetails.sessionProtocol) || "v1";
+  return protocol === record.session_protocol;
 }
 
 function storedSessionChallenge(record: ChannelRecord) {
@@ -764,7 +829,7 @@ function storedSessionChallenge(record: ChannelRecord) {
       typeof value.request === "string"
         ? decodeBase64UrlJson(value.request)
         : getRecord(value.request);
-    return Challenge.Schema.parse({
+    const challenge = Challenge.Schema.parse({
       id: stringValue(value.id),
       realm: stringValue(value.realm),
       method: stringValue(value.method),
@@ -773,7 +838,9 @@ function storedSessionChallenge(record: ChannelRecord) {
       ...(typeof value.expires === "string" ? { expires: value.expires } : {}),
       ...(typeof value.digest === "string" ? { digest: value.digest } : {}),
       ...(typeof value.opaque === "string" ? { opaque: value.opaque } : {}),
+      ...(typeof value.header === "string" ? { header: value.header } : {}),
     });
+    return hasSupportedCredentialHeader(challenge) ? challenge : null;
   } catch {
     return null;
   }

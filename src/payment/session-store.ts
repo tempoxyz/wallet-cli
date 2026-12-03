@@ -122,11 +122,22 @@ export async function upsertSessionRecord(record: PersistedSessionRecord) {
     server_spent = ${maxDecimalSql("channels.server_spent", "excluded.server_spent")}`);
 }
 
-export async function preserveSessionCumulative(channelId: string, cumulativeAmount: bigint) {
+/**
+ * Raises the session's signed cumulative to `cumulativeAmount`. With `challengeEcho`, also stores
+ * the challenge the session is now paid under, so a later cooperative close that falls back to it
+ * uses the credential field the provider currently selects.
+ */
+export async function preserveSessionCumulative(
+  channelId: string,
+  cumulativeAmount: bigint,
+  challengeEcho?: string,
+) {
   await ensureChannelsTable();
   const value = cumulativeAmount.toString();
   await runSql(`UPDATE channels SET
-    cumulative_amount = ${maxDecimalSql("cumulative_amount", sqlString(value))},
+    cumulative_amount = ${maxDecimalSql("cumulative_amount", sqlString(value))},${
+      challengeEcho === undefined ? "" : `\n    challenge_echo = ${sqlString(challengeEcho)},`
+    }
     last_used_at = ${nowSeconds()}
     WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
 }
@@ -146,8 +157,31 @@ export async function updateSessionReceipt(options: {
     WHERE LOWER(channel_id) = LOWER(${sqlString(options.channelId)})`);
 }
 
+/**
+ * Marks a stored session closing once the chain shows its close was requested, keeping its record
+ * and descriptor available for finalization and withdrawal.
+ */
+export async function markSessionClosing(
+  channelId: string,
+  closeRequestedAt: number,
+  graceReadyAt: number,
+) {
+  await ensureChannelsTable();
+  await runSql(`UPDATE channels SET
+    state = 'closing',
+    close_requested_at = MAX(close_requested_at, ${closeRequestedAt}),
+    grace_ready_at = MAX(grace_ready_at, ${graceReadyAt})
+    WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
+}
+
 export async function deleteSessionRecord(channelId: string) {
   await ensureChannelsTable();
+  // The channel may still hold a deposit, so the payer's next channel discovery on its escrow
+  // rescans from the start to find it again.
+  await runSql(`DELETE FROM channel_scans WHERE (chain_id, payer, escrow_contract) IN (
+    SELECT chain_id, LOWER(payer), LOWER(escrow_contract) FROM channels
+    WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})
+  )`);
   await runSql(`DELETE FROM channels WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
 }
 
@@ -188,6 +222,14 @@ export async function ensureChannelsTable() {
     descriptor_json TEXT
   )`);
   await runSql("CREATE INDEX IF NOT EXISTS idx_channels_origin ON channels(origin)");
+  // The last block each payer's channel discovery scanned on an escrow, so the next scan resumes.
+  await runSql(`CREATE TABLE IF NOT EXISTS channel_scans (
+    chain_id INTEGER NOT NULL,
+    payer TEXT NOT NULL,
+    escrow_contract TEXT NOT NULL,
+    scanned_to INTEGER NOT NULL,
+    PRIMARY KEY (chain_id, payer, escrow_contract)
+  )`);
   await addColumnIfMissing("accepted_cumulative TEXT NOT NULL DEFAULT '0'");
   await addColumnIfMissing("server_spent TEXT NOT NULL DEFAULT '0'");
   await addColumnIfMissing("session_protocol TEXT NOT NULL DEFAULT 'v1'");

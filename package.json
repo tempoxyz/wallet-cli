@@ -1,6 +1,7 @@
 {
   "name": "wallet-cli",
-  "version": "0.15.1",
+  "version": "0.16.0",
+  "private": true,
   "description": "Tempo wallet and request CLI extension package",
   "homepage": "https://github.com/tempoxyz/wallet-cli#readme",
   "bugs": {
@@ -36,12 +37,14 @@
     "start": "node dist/cli.js",
     "typecheck": "tsc -b --noEmit",
     "test:types": "tsc -p tsconfig.test.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vitest run --config test/e2e/vitest.config.ts"
   },
   "dependencies": {
     "accounts": "0.21.0",
     "incur": "0.7.1",
-    "mppx": "0.12.0",
+    "machine-fetch": "0.6.0",
+    "mppx": "0.13.6",
     "qr": "0.7.2",
     "undici": "8.12.2",
     "viem": "2.57.1"

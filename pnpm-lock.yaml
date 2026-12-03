@@ -7,10 +7,11 @@ settings:
 overrides:
   '@yao-pkg/pkg>@yao-pkg/pkg-fetch': 3.6.7
   esbuild: 0.28.2
+  mppx: 0.13.6
   source-map-js: 1.2.2
   tar: 7.5.22
   tinypool: 2.1.2
-  ws: 8.21.0
+  ws: 8.23.0
   undici@>=7.0.0 <7.30.1: 7.30.1
   undici@>=8.0.0 <8.12.2: 8.12.2
   zod@>=4.0.0 <4.6.6: 4.6.7
@@ -30,9 +31,12 @@ importers:
       incur:
         specifier: 0.7.1
         version: 0.7.1(patch_hash=ce9f4f28b7cb426f7ad6048b002752028a94ba5d9f22643b1fb0b254ffb2dcc1)
+      machine-fetch:
+        specifier: 0.6.0
+        version: 0.6.0(mppx@0.13.6(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)))(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
       mppx:
-        specifier: 0.12.0
-        version: 0.12.0(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
+        specifier: 0.13.6
+        version: 0.13.6(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
       qr:
         specifier: 0.7.2
         version: 0.7.2
@@ -808,8 +812,8 @@ packages:
   '@scure/bip39@1.6.0':
     resolution: {integrity: sha512-+lF0BbLiJNwVlev4eKelw1WWLaiKXw7sSl8T6FvBlWkdX+94aGJ4o8XjUdlyhTCjd8c+B3KT3JfS8P0bLRNU6A==}
 
-  '@stripe/stripe-js@9.13.0':
-    resolution: {integrity: sha512-/0c72BUgzzVkVTlsw5uBn8x3waTdVJ/PZGfQ6jY1eu6K7olUPf4d9lgDPA9/0sIdsR8j7o3QIG8fOCO6ItcL7A==}
+  '@stripe/stripe-js@9.17.0':
+    resolution: {integrity: sha512-uidL4OJum5kivsOAQnVfQmYLJ2zdgirtmT0zWgskASZ4TPXxpXQ0MNrzW4NsXB90uEqmPHpSEtciLFbF1QQvNA==}
     engines: {node: '>=12.16'}
 
   '@testing-library/dom@10.4.2':
@@ -1437,9 +1441,9 @@ packages:
   events-universal@1.0.1:
     resolution: {integrity: sha512-LUd5euvbMLpwOF8m6ivPCbhQeSiYVNb8Vs0fQ8QjXo0JTkEHpz8pxdQf0gStltaPpw0Cca8b39KxvK9cfKRiAw==}
 
-  eventsource-parser@3.1.1:
-    resolution: {integrity: sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==}
-    engines: {node: '>=18.0.0'}
+  eventsource-parser@4.1.1:
+    resolution: {integrity: sha512-zaWNqeSLeyzEAAt2Q6aDBRDRk/VnPmsKqvToyGvv6aahvLv71A4Jw7jG93Hckf11zXurbqgsffvpSgKPoeU1Qw==}
+    engines: {node: '>=22.12'}
 
   expand-template@2.0.3:
     resolution: {integrity: sha512-XYfuKMvj4O35f/pOXLObndIRvyQ+/+6AhODh+OKWj9S9498pHHn/IMszH+gt0fBCRWMNfk1ZSp5x3AifmnI2vg==}
@@ -1554,7 +1558,7 @@ packages:
   isows@1.0.7:
     resolution: {integrity: sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg==}
     peerDependencies:
-      ws: 8.21.0
+      ws: 8.23.0
 
   jose@6.2.3:
     resolution: {integrity: sha512-YYVDInQKFJfR/xa3ojUTl8c2KoTwiL1R5Wg9YCydwH0x0B9grbzlg5HC7mMjCtUJjbQ/YnGEZIhI5tCgfTb4Hw==}
@@ -1651,6 +1655,22 @@ packages:
     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
     hasBin: true
 
+  machine-fetch@0.6.0:
+    resolution: {integrity: sha512-UlZOTHhnY/qlHLbf71yasVGVN3azhSyZeGrsoLzArRAlVyiAcGfeUHanj/64a64lYH64naySPPrPwJM6sruZxg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@x402/core': '>=2.25.0 <3'
+      '@x402/fetch': '>=2.25.0 <3'
+      mppx: 0.13.6
+      viem: '>=2.57.1 <3'
+    peerDependenciesMeta:
+      '@x402/core':
+        optional: true
+      '@x402/fetch':
+        optional: true
+      mppx:
+        optional: true
+
   magic-string@1.4.3:
     resolution: {integrity: sha512-z12OxmaPGE0F4xlpGdjuAUckipLpQlTAuAmyGhNoD7ODpYUzvDfvtxUbjM/jwznyP178oju/KDdyi220wNJ0RQ==}
 
@@ -1680,8 +1700,8 @@ packages:
   mkdirp-classic@0.5.3:
     resolution: {integrity: sha512-gKLcREMhtuZRwRAfqP3RFW+TK4JqApVBtOIftVgjuABpAtpxhPGaDcfvbhNvD0B8iD1oUr/txX35NjcaY6Ns/A==}
 
-  mppx@0.12.0:
-    resolution: {integrity: sha512-BEbDwmxOQUMImYQrkfAicD4qwgKHZkPOw8+NgiqJS5/DyFtyKX/0YK/Oz0y/LwyYGQn3KdOB6WmvwAWfOsR/rw==}
+  mppx@0.13.6:
+    resolution: {integrity: sha512-iQHXcb5+4bhOS3cO6M+JDjrOIMBJRji1PQYswMEsbcQeYfl53whzKPN+Awz6YIknbD3z5tUMY4DWAFewvOqbAg==}
     hasBin: true
     peerDependencies:
       '@modelcontextprotocol/sdk': '>=1.25.0'
@@ -1690,7 +1710,7 @@ packages:
       '@x402/hono': '>=2.22.0'
       '@x402/mcp': '>=2.22.0'
       '@x402/next': '>=2.22.0'
-      elysia: '>=1'
+      elysia: '>=1.2.0'
       express: '>=5'
       hono: 4.13.16
       next: '>=16.2.6'
@@ -1931,8 +1951,8 @@ packages:
     resolution: {integrity: sha512-4gB8na07fecVVkOI6Rs4e7T6NOTki5EmL7TUduTs6bu3EdnSycntVJ4re8kgZA+wx9IueI2Y11bfbgwtzuE0KQ==}
     engines: {node: '>=0.10.0'}
 
-  structured-headers@2.0.3:
-    resolution: {integrity: sha512-4g5yxhlDMClRwCcfKfLeS7Z8yAVdOWGDADwm80Poh1iReU2KVKLGBlqwpHWJ2qovq0+ZIf1atAEO1eua2o9Rgg==}
+  structured-headers@2.1.0:
+    resolution: {integrity: sha512-ClzykN+XQVaSW5UfpOdEWfDplZ1Th7mISdaFvaC2+GjLTeBhGMJw83D/Rw9jPkHOml4oYd3EXaZhbz3gnE5nBQ==}
     engines: {node: '>=18', npm: '>=6'}
 
   supports-preserve-symlinks-flag@1.0.0:
@@ -2163,8 +2183,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2199,10 +2219,12 @@ packages:
   yuku-core@0.19.0:
     resolution: {integrity: sha512-kYK9e1XdfirNhkipzW0wmMcSWcVF/CWnuugodfVYRCUwvoBefweL9HzB96OiKEhsx78V5WbUxbJqlizMX869Qg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
@@ -2706,7 +2728,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/base': 1.2.6
 
-  '@stripe/stripe-js@9.13.0': {}
+  '@stripe/stripe-js@9.17.0': {}
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -2841,7 +2863,7 @@ snapshots:
       sirv: 3.0.2
       tinyrainbow: 3.2.0
       vitest: 5.0.5(@types/node@26.5.1)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(vite@8.1.6(@types/node@26.5.1)(esbuild@0.28.2)(tsx@4.23.13)(yaml@2.9.0))
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -2859,7 +2881,7 @@ snapshots:
       sirv: 3.0.2
       tinyrainbow: 3.2.0
       vitest: 5.0.5(@types/node@26.5.1)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(vite@8.1.6(@types/node@26.5.1)(esbuild@0.28.2)(tsx@4.23.13)(yaml@2.9.0))
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -3055,7 +3077,7 @@ snapshots:
       idb-keyval: 6.2.5
       jose: 6.2.3
       mipd: 0.0.7(typescript@7.0.2)
-      mppx: 0.12.0(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
+      mppx: 0.13.6(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
       ox: 0.14.45(typescript@7.0.2)(zod@4.6.7)
       wata: 0.4.2(typescript@7.0.2)
       webauthx: 0.1.2(typescript@7.0.2)(zod@4.6.7)
@@ -3243,7 +3265,7 @@ snapshots:
     transitivePeerDependencies:
       - bare-abort-controller
 
-  eventsource-parser@3.1.1: {}
+  eventsource-parser@4.1.1: {}
 
   expand-template@2.0.3: {}
 
@@ -3340,9 +3362,9 @@ snapshots:
 
   isarray@1.0.0: {}
 
-  isows@1.0.7(ws@8.21.0):
+  isows@1.0.7(ws@8.23.0):
     dependencies:
-      ws: 8.21.0
+      ws: 8.23.0
 
   jose@6.2.3: {}
 
@@ -3409,6 +3431,12 @@ snapshots:
 
   lz-string@1.5.0: {}
 
+  machine-fetch@0.6.0(mppx@0.13.6(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)))(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)):
+    dependencies:
+      viem: 2.57.1(typescript@7.0.2)(zod@4.6.7)
+    optionalDependencies:
+      mppx: 0.13.6(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7))
+
   magic-string@1.4.3:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -3429,12 +3457,12 @@ snapshots:
 
   mkdirp-classic@0.5.3: {}
 
-  mppx@0.12.0(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)):
+  mppx@0.13.6(hono@4.13.16)(typescript@7.0.2)(viem@2.57.1(typescript@7.0.2)(zod@4.6.7)):
     dependencies:
-      '@stripe/stripe-js': 9.13.0
-      eventsource-parser: 3.1.1
+      '@stripe/stripe-js': 9.17.0
+      eventsource-parser: 4.1.1
       ox: 0.14.45(typescript@7.0.2)(zod@4.6.7)
-      structured-headers: 2.0.3
+      structured-headers: 2.1.0
       viem: 2.57.1(typescript@7.0.2)(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
@@ -3710,7 +3738,7 @@ snapshots:
 
   strip-json-comments@2.0.1: {}
 
-  structured-headers@2.0.3: {}
+  structured-headers@2.1.0: {}
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
@@ -3853,9 +3881,9 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@7.0.2)(zod@4.6.7)
-      isows: 1.0.7(ws@8.21.0)
+      isows: 1.0.7(ws@8.23.0)
       ox: 0.14.45(typescript@7.0.2)(zod@4.6.7)
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       typescript: 7.0.2
     transitivePeerDependencies:
@@ -4011,7 +4039,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.21.0: {}
+  ws@8.23.0: {}
 
   y18n@5.0.8: {}
 

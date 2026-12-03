@@ -28,7 +28,7 @@ jobs:
       release_tag: ${{ steps.parse.outputs.release_tag }}
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - name: Parse release version from tag
         id: parse
@@ -99,7 +99,7 @@ jobs:
       TEMPO_WALLET_PACKAGE_DIR: artifacts
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +107,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -154,7 +154,7 @@ jobs:
 
       - name: Generate SBOM for tempo-wallet (SPDX-JSON)
         if: contains(needs.parse-tag.outputs.packages, '"tempo-wallet"')
-        uses: tempoxyz/gh-actions/vendor/anchore/sbom-action@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/vendor/anchore/sbom-action@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
         with:
           file: artifacts/tempo-wallet-${{ matrix.suffix }}
           format: spdx-json
@@ -171,7 +171,7 @@ jobs:
 
       - name: Generate SBOM for tempo-request (SPDX-JSON)
         if: contains(needs.parse-tag.outputs.packages, '"tempo-request"')
-        uses: tempoxyz/gh-actions/vendor/anchore/sbom-action@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/vendor/anchore/sbom-action@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
         with:
           file: artifacts/tempo-request-${{ matrix.suffix }}
           format: spdx-json
@@ -192,7 +192,7 @@ jobs:
           subject-path: artifacts/*-${{ matrix.suffix }}
 
       - name: Install cosign
-        uses: tempoxyz/gh-actions/vendor/sigstore/cosign-installer@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/vendor/sigstore/cosign-installer@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - name: Sign binaries with cosign (keyless)
         shell: bash
@@ -253,7 +253,7 @@ jobs:
           - { os: macos-latest, shard: 1, shards: 1 }
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,7 +261,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -298,7 +298,7 @@ jobs:
       sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - name: Checkout release signing tool
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,7 +346,7 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -430,11 +430,92 @@ jobs:
 
           rm /tmp/release.key
 
+      # The token can read and write objects only in the tempo-cli bucket and
+      # works only from this runner's IP. The tempo-cli-release policy is in
+      # tempoxyz/cloudflare-sts under policies/wallet-cli-1266776969/, and the
+      # action revokes the token after the job.
+      - name: Fetch Cloudflare token for the tempo-cli bucket
+        id: cloudflare-sts
+        uses: tempoxyz/gh-actions/actions/cloudflare-sts@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+        with:
+          account: prd
+          policy: tempo-cli-release
+          ttl: 15m
+
+      # R2's S3 access key ID is the API token's ID, and its secret is the
+      # SHA-256 of the token value.
+      - name: Derive R2 credentials
+        id: r2-credentials
+        env:
+          TOKEN: ${{ steps.cloudflare-sts.outputs.token }}
+          ACCOUNT_ID: ${{ steps.cloudflare-sts.outputs.account-id }}
+          BUCKET: tempo-cli
+        run: |
+          set -euo pipefail
+          # The tempo-cli bucket is in the account STS issued the token for.
+          if [[ ! "$ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "::error::Cloudflare STS returned an invalid account ID"
+            exit 1
+          fi
+          endpoint="https://$ACCOUNT_ID.r2.cloudflarestorage.com"
+          # The token and the key pair reach curl on stdin (--config -), not in
+          # its arguments, which any process on the runner can read.
+          id="$(curl --fail --silent --show-error --retry 3 --max-time 15 --config - \
+            "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/tokens/verify" \
+            <<<"header = \"Authorization: Bearer $TOKEN\"" \
+            | jq -er '.result | select(.status == "active") | .id')" \
+            || { echo "::error::Cloudflare did not verify the R2 token as active"; exit 1; }
+          [[ "$id" =~ ^[0-9a-f]{32}$ ]]
+          secret="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
+          echo "::add-mask::$id"
+          echo "::add-mask::$secret"
+          # R2 can take up to a minute to honor a new token even after it
+          # verifies as active: https://developers.cloudflare.com/r2/reference/consistency/
+          # Not every R2 server honors it at once: one listing can succeed and
+          # the next request get a 401. Wait up to 90 seconds for three
+          # listings in a row, which change nothing in the bucket. A rejection,
+          # rate limit, server error or connection failure resets the count.
+          # Each probe is one request, without curl's own retries, so no
+          # failure is hidden from the count.
+          accepted=0
+          attempt=0
+          deadline=$((SECONDS + 90))
+          while :; do
+            attempt=$((attempt + 1))
+            status="$(curl --silent --show-error --max-time 15 \
+              --aws-sigv4 'aws:amz:auto:s3' --config - \
+              --output /dev/null --write-out '%{http_code}' \
+              "$endpoint/$BUCKET?list-type=2&max-keys=1" \
+              <<<"user = \"$id:$secret\"")" || status=000
+            case "$status" in
+              200) accepted=$((accepted + 1)) ;;
+              000|401|403|429|5??) accepted=0 ;;
+              *) echo "::error::R2 readiness check failed (HTTP $status)"; exit 1 ;;
+            esac
+            if (( accepted == 3 )); then
+              echo "R2 accepted the credentials"
+              break
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error::R2 did not consistently accept the credentials within 90 seconds (last HTTP $status)"
+              exit 1
+            fi
+            if [ "$status" != 200 ]; then
+              echo "Waiting for R2 to accept the credentials (attempt $attempt, HTTP $status)"
+            fi
+            sleep 2
+          done
+          {
+            echo "endpoint-url=$endpoint"
+            echo "access-key-id=$id"
+            echo "secret-access-key=$secret"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload to R2
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_ENDPOINT_URL: https://${{ secrets.CF_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_ACCESS_KEY_ID: ${{ steps.r2-credentials.outputs.access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.r2-credentials.outputs.secret-access-key }}
+          AWS_ENDPOINT_URL: ${{ steps.r2-credentials.outputs.endpoint-url }}
         run: |
           set -euo pipefail
 
@@ -530,7 +611,7 @@ jobs:
       RELEASE_TAG: ${{ needs.parse-tag.outputs.release_tag }}
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@35019557465e3c38ee3468be171771fd73577584 # 2026-10-20T06-22-38Z-35019557
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
 
       - name: Publish draft release
         env:

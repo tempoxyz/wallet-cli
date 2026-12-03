@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.16.0 (2026-11-30)
+
+### Minor Changes
+
+- `tempo wallet config` has a `funding` setting (`auto`, `tempo`, or `off`, overridden by `TEMPO_FUNDING`) for how `tempo request` acquires a payment token the wallet does not hold.
+- With `--funding auto` (or `TEMPO_EXPERIMENTAL_CROSS_CHAIN=1`), `tempo request` funds an EVM offer the remote payer cannot fully cover. It bridges exactly the shortfall to USDC on the offer's chain, from USDC.e or OUSD on Tempo, whichever the wallet holds enough of (at least the shortfall, with each route's quote deciding whether its fees fit), through the cheaper quoted route, then pays.
+  
+  - **Routes:**
+    - Relay, by contract deposit into Relay's pinned v2 depository: an `approve` and `depositErc20`, validated and re-encoded before signing.
+    - Stargate, from USDC.e, paying LayerZero's fee in LZD within the same transaction.
+  - **Cap:** `--max-funding-spend` caps the source token one funding may spend, bridge fee and gas included. The default is `--max-spend` plus 5% and 0.10. A quote over the cap, or over the wallet's balance, is refused before signing, with the amount it needs. When no route can fund a payment, the error gives each route's reason, such as "Relay is unreachable".
+  - **Completion:** a bridge counts as completed only once its delivery is visible on the destination chain: the payer's balance covers the payment, read until the deadline. Recovery also accepts a destination transaction the provider names that transferred the output to the payer, so a delivery a payment already spent still settles.
+  - **Deadline:** a bridge has five minutes to deliver.
+  - **Recovery:** the attempt is saved before funds move. Rerunning a request that a crash or timeout interrupted reconciles its funding instead of bridging again, and a new funding first reconciles earlier ones to the same chain. A Stargate send's hash is saved before it is broadcast, so a crash between the two still finds it. A saved send that never landed counts as refunded once it expires.
+  - **Unclear outcomes:** funding whose outcome is unclear fails with `E_PAYMENT_OUTCOME_UNKNOWN` and the `tempo wallet funding recover` command.
+  - Progress goes to stderr. `TEMPO_RELAY_URL` and `TEMPO_LAYERZERO_SCAN_URL` set the providers' APIs. Testnet has no cross-chain route.
+- `tempo request` can pay EVM offers: x402 `exact` payments and MPP `evm` charges in USDC on Base (Base Sepolia on testnet).
+  
+  - **Who pays:** the wallet's remote payer, a secp256k1 key the CLI creates for the wallet on first use, or the `--private-key` signer.
+    - The wallet keystore creates the payer key, and the wallet store keeps it with the access keys as the `tempo-cli.remotePayers` item.
+    - `~/.tempo/wallet/remote-payers.json`, readable only by you, is a write-once backup that restores a payer the store loses.
+    - Logout keeps the payer, and the key never appears in output.
+    - `tempo wallet keys list` shows the active wallet's payer.
+  - **Checks before signing:** an offer on another chain, in another token, or for another EIP-3009 domain is refused. `--max-spend` caps USDC like other USD tokens.
+  - **Choosing an offer:** when a server offers both, the CLI ranks a Tempo offer first if the wallet holds its token or can swap for it, then a Base offer the payer already holds the USDC for. `--payment-network tempo|base` chooses one.
+  - **`--funding off`:** pays a Tempo offer when there is one. Otherwise it pays the EVM offer from USDC the payer already holds, and never bridges.
+  - **Receipts:** a paid EVM request's receipt records the settlement `tx_hash`, from the server's x402 `payment-response` or MPP `evm` receipt.
+  - `TEMPO_BASE_RPC_URL` sets the Base RPC endpoint.
+- `tempo request` now checks every one-time charge against its spending policy through machine-fetch before it signs. `--max-spend` caps the USD tokens the CLI lists for the network (such as pathUSD and USDC.e) at the same amount as before. **Behavior change:** a charge in any other token, which `--max-spend` previously compared as if it had six decimals, is now refused before signing with `E_LIMIT_EXCEEDED` ("--max-spend cannot cap a payment in <token>"). Zero-amount proofs, subscriptions, and sessions are unchanged.
+- `tempo request` now pays a Tempo charge in a USD token the wallet does not hold by buying it on the Tempo DEX in the same transaction, from OUSD first, then USDC.e, then pathUSD. A wallet that holds the token pays as before. `--max-slippage-bps` bounds the swap (default 50). `--funding off` (or `TEMPO_FUNDING=off`, or `tempo wallet config set funding off`) pays only from held tokens; the default is `tempo`. MACH settlement never swaps, and a machine-enabled charge the wallet holds enough MACH for is left to MACH, unless the MACH swapper does not settle to its recipient. A wallet that holds part of the token swaps only for the rest, so the input it needs, and the limit checks below, cover that shortfall plus slippage. A swap counts twice against the access key's limit, once for its approve and once for the DEX's pull of the input. Before signing, a swap the limit, read on chain, cannot cover fails with `E_LIMIT_EXCEEDED` and the `tempo wallet keys update` that fixes it, and one no held token can cover fails with `E_INSUFFICIENT_FUNDS` and `tempo wallet fund`. The receipt names the swap (`funding` in `--write-meta`, "bought with up to … on the Tempo DEX" on stderr), and `--dry-run` reports `funding` when the balance is short.
+- Add `tempo wallet funding list`, which lists cross-chain funding for paid requests that has not been paid with yet as `{ chain_id, network, operations, total }`, each operation with its `id`, `url`, `destination`, lowercase `payer` and `source`, `created_at`, `status` (`not_started`, `claimed`, or `submitted`), `route`, `reference`, `amount_out`, and `max_amount_in`, and `tempo wallet funding recover <id>`, which asks the route how a funding operation stands without sending anything: `completed`, `refunded`, `pending` (with a `_next` to check again), or `action_required`. A settled operation is forgotten, so the request can fund anew.
+- `tempo wallet whoami` reports `remote_payer`, the wallet's key for paying on other chains, once a payment has created it: its lowercase `address` and `balances`, its USDC on each chain as `{ chain_id, network, token, symbol, balance }`, with `balance` `null` when the read failed.
+
+### Patch Changes
+
+- Depend on machine-fetch 0.6.0 and upgrade mppx from 0.12.0 to 0.13.6, with one mppx in the install and the bundle.
+- `tempo request --dry-run --funding auto` on an x402 or MPP `evm` offer the remote payer cannot cover now previews the bridge in `funding`: the shortfall, the route and source token the payment would choose, the quote's `amount_in`, fee, gas, and total, whether `--max-funding-spend` covers it, and every route's quote or why it declined. It quotes the same Relay and Stargate routes a payment would, and signs, saves, and bridges nothing.
+- `tempo request` now sends the payment credential in `Payment-Authorization` when the 402 challenge selects it (`header="Payment-Authorization"`), on charge and session retries and session top-ups, and keeps the app's own `Authorization` header. `tempo wallet sessions close --cooperative` sends the close credential in the field the stored challenge selects. Before, credentials always went in `Authorization`, so such servers answered with another 402.
+- `SKILL.md` explains paying from other tokens and chains: the `--funding` modes, the remote payer, approving a bridge's fee with `--max-funding-spend`, the access-key limit a DEX swap needs, and reconciling `E_PAYMENT_OUTCOME_UNKNOWN` with `tempo wallet funding recover`. `tempo wallet config get` documents the `funding` setting.
+- `tempo wallet swap` checks what the access key has left of its limit on chain, not the limit it was granted. It also requires twice the swap's maximum input, because the approve and the DEX's pull both count against the limit. A key that falls short is refused before submitting, with `E_LIMIT_EXCEEDED` and a `tempo wallet keys update` naming the limit needed. Previously such a swap passed the check and then fell back to approval in the wallet app.
+
+## 0.15.2 (2026-11-24)
+
+### Patch Changes
+
+- `tempo request --mach` (and `--payment-token MACH`) now tries the service's next machine-enabled charge offer when the MACH swap route for the first one cannot be simulated, such as when the DEX book for that offer's settlement currency is empty. It tries at most three offers, skips offers that do not accept pull-mode credentials, only offers to the first offer's recipient for no more than its amount (so the payment stays within what --dry-run quoted), skips an offer whose currency already failed at the same or a smaller amount, signs and sends nothing for a failed route, and reports the first offer's "swap route could not be simulated" error only when no offer's route simulates. Before, it gave up after the first offer, so a service listing OUSD before USDC.e could not be paid with MACH while the USDC.e/OUSD book was empty. Only a route that reverts again on its re-check moves on: a transient RPC failure (a timeout, an HTTP error, or a node reporting itself overloaded or failing internally), or a route that simulates on the re-check, is still reported as retryable for that offer. Balance, spending-limit and call-scope failures still stop at the first offer.
+- Support direct-to-merchant MACH v2 sessions with `--mach --payment-intent session`, prefer affordable MACH sessions automatically, and use a separate gas token for session top-ups and closure. Existing `--mach` charge negotiation is unchanged.
+- Releases no longer ship a macOS Intel (darwin-amd64) build of `tempo-wallet` or `tempo-request`; Linux x64, Linux arm64 and Apple silicon Macs are still built. Release builds also run types and tests once instead of in every binary job, and build both binaries in one job per platform.
+- `tempo wallet sessions list --orphaned` (and `--all`), `sessions close --orphaned`, and `sessions close <channel-id>` now find TIP-1034 precompile channels the logged-in wallet pays from that have no local record, such as channels another client opened with the same wallet. Discovery reads the precompile's `ChannelOpened` logs filtered on the payer, in block ranges of 50,000 from the precompile's first channel on the chain, keeps channels that still hold a deposit, and stores each with the channel descriptor rebuilt from its event, so `sessions close` can request the close and withdraw the deposit. Later scans resume after the last block a completed scan covered. Before, only legacy escrow channels opened in the last 100,000 blocks were discovered, and closing such a channel by ID reported "channel not found".
+
 ## 0.15.1 (2026-11-04)
 
 ### Patch Changes

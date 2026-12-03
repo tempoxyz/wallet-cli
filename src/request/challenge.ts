@@ -1,4 +1,6 @@
+import { tempoUsdTokens } from "../shared/chains.js";
 import { Challenge, Constants } from "mppx";
+import { Types as X402 } from "mppx/x402";
 import { machineTokenDeployments } from "mppx/tempo";
 import { isAddress } from "viem";
 import { Channel as TempoChannel } from "viem/tempo";
@@ -11,6 +13,20 @@ import { requestNetwork } from "./identity.js";
 import { isMachPaymentToken, type MachService, machNotAcceptedError, machService } from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { enforceMaxSpend } from "./spend.js";
+
+/**
+ * Whether a challenge selects a field a Payment credential may go in: `Authorization` (the
+ * default, also when named) or `Payment-Authorization`, matched case-insensitively. Any other
+ * field, such as `Content-Type`, would let a server overwrite a request header with the credential.
+ */
+export function hasSupportedCredentialHeader(challenge: Challenge.Challenge) {
+  const header = challenge.header?.toLowerCase();
+  return (
+    header === undefined ||
+    header === Constants.Headers.authorization.toLowerCase() ||
+    header === Constants.Headers.paymentAuthorization.toLowerCase()
+  );
+}
 
 /**
  * Pass exactly the validated offer to mppx. Observation hooks cannot reject payment. `service`
@@ -33,6 +49,9 @@ export function preparePaymentChallenge(
   } catch {
     throw paymentError("Malformed payment challenge");
   }
+  // Skip offers that select an unsupported credential field, as mppx 0.21 rejects them.
+  challenges = challenges.filter(hasSupportedCredentialHeader);
+  if (challenges.length === 0) throw paymentError("Malformed payment challenge");
   const expectedChain = requestNetwork(options).chainId;
   const networkChallenges = challenges.filter(
     (offer) => paymentChallengeChainId(offer, options) === expectedChain,
@@ -40,12 +59,28 @@ export function preparePaymentChallenge(
   // Prefer offers on the selected network before applying intent preference.
   // Keep mismatched offers when none match so the network diagnostic remains explicit.
   if (networkChallenges.length > 0) challenges = networkChallenges;
-  const charge = challenges.find(
+  const charges = challenges.filter(
     (offer) =>
       offer.method === "tempo" &&
+      // Funding policy reads an offer with a synthesized x402 id as an x402 requirement (its
+      // `asset`), while the Tempo signer pays its `currency`: a native offer may not wear one.
+      !offer.id.startsWith(X402.syntheticChallengeIdPrefix) &&
       (offer.intent === "charge" ||
         (options.paymentIntent === "auto" && offer.intent === "subscription")),
   );
+  // --max-spend prices only the USD tokens the CLI lists, so a charge in another token is refused.
+  // Prefer the first one-time charge it can pay: in a listed token, or a zero-amount proof, which
+  // moves nothing. Only when there is none does the first offer, charge or subscription, stand, so
+  // a recurring subscription never wins over a payable one-time charge, and a refusal still names
+  // the token.
+  const listed = new Set(tempoUsdTokens(expectedChain).map((token) => token.toLowerCase()));
+  const charge =
+    charges.find(
+      (offer) =>
+        offer.intent === "charge" &&
+        (stringValue(offer.request.amount) === "0" ||
+          listed.has(stringValue(offer.request.currency).toLowerCase())),
+    ) ?? charges[0];
   // In auto intent, `--mach` asks for a one-time charge, so a MACH session is used only when the
   // server offers no machine-enabled charge.
   const session =
@@ -200,6 +235,8 @@ export function chargeChallengeFromHeader(
     return Challenge.deserializeList(header)
       .filter((challenge) => {
         if (challenge.method !== "tempo" || challenge.intent !== "charge") return false;
+        // Recommend only charges the paid retry would accept.
+        if (!hasSupportedCredentialHeader(challenge)) return false;
         const request = challenge.request as Record<string, unknown>;
         const methodDetails = getRecord(request.methodDetails);
         return (
