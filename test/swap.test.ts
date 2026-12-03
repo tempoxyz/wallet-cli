@@ -72,6 +72,8 @@ function decimalDependencies(decimalsIn: number, decimalsOut: number) {
   });
 }
 
+const dex = Addresses.stablecoinDex.toLowerCase();
+
 describe("swapTokens", () => {
   it.each([
     ["", 6, 6, false],
@@ -148,6 +150,7 @@ describe("swapTokens", () => {
       if (exactOut) {
         expect(runtime.getBuyQuote).toHaveBeenCalledWith({
           amountOut: raw,
+          target: dex,
           tokenIn: decimalIn,
           tokenOut: decimalOut,
         });
@@ -155,6 +158,7 @@ describe("swapTokens", () => {
       } else {
         expect(runtime.getSellQuote).toHaveBeenCalledWith({
           amountIn: raw,
+          target: dex,
           tokenIn: decimalIn,
           tokenOut: decimalOut,
         });
@@ -164,11 +168,9 @@ describe("swapTokens", () => {
   );
 
   it.each([
-    ["mainnet", "tokenIn", machToken(4217)],
-    ["mainnet", "tokenOut", "MACH"],
-    ["testnet", "tokenIn", "mach"],
-    ["testnet", "tokenOut", machToken(42431).toLowerCase()],
-  ] as const)("rejects MACH on %s as %s (%s)", async (network, side, token) => {
+    ["mainnet", machToken(4217)],
+    ["testnet", "mach"],
+  ] as const)("rejects MACH as token-in on %s (%s)", async (network, token) => {
     await useTempHome();
     await writeWalletState(
       walletState({
@@ -179,12 +181,7 @@ describe("swapTokens", () => {
     const error = await swapTokens(
       await readyWallet(network),
       {
-        args: {
-          amount: "10",
-          tokenIn: usdcToken,
-          tokenOut: moderatoToken,
-          [side]: token,
-        },
+        args: { amount: "10", tokenIn: token, tokenOut: usdcToken },
         options: { "dry-run": true, "slippage-bps": 50 },
       },
       runtime,
@@ -192,13 +189,64 @@ describe("swapTokens", () => {
 
     expectUsageError(
       error,
-      "MACH cannot be swapped. Use 'tempo request --mach' to pay for supported services.",
+      "MACH cannot be swapped out. Use 'tempo request --mach' to pay for supported services.",
     );
     expect(runtime.getMetadata).not.toHaveBeenCalled();
     expect(runtime.getBuyQuote).not.toHaveBeenCalled();
     expect(runtime.getSellQuote).not.toHaveBeenCalled();
     expect(runtime.submit).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["mainnet", "MACH", "0x5064705e33bda61e97bf10de7673f6dda79b225b", false],
+    [
+      "testnet",
+      machToken(42431).toLowerCase(),
+      "0x8c6cd44b6503e497f2a5ec6aad86e4578b312a8c",
+      false,
+    ],
+    ["mainnet", "mach", "0x5064705e33bda61e97bf10de7673f6dda79b225b", true],
+  ] as const)(
+    "buys MACH on %s (%s) from its minter %s (exact-out %s)",
+    async (network, token, minter, exactOut) => {
+      await useTempHome();
+      await writeWalletState(
+        walletState({
+          accessKeys: [{ ...walletState().accessKeys[0]!, chainId: parseNetwork(network).chainId }],
+        }),
+      );
+      const runtime = dependencies();
+      const result = await swapTokens(
+        await readyWallet(network),
+        {
+          args: { amount: "10", tokenIn: usdcToken, tokenOut: token },
+          options: { "dry-run": true, "exact-out": exactOut, "slippage-bps": 50 },
+        },
+        runtime,
+      );
+
+      const mach = machToken(parseNetwork(network).chainId).toLowerCase();
+      const quote = exactOut ? runtime.getBuyQuote : runtime.getSellQuote;
+      expect(quote).toHaveBeenCalledWith(
+        expect.objectContaining({ target: minter, tokenIn: usdcToken, tokenOut: mach }),
+      );
+      expect(result).toMatchObject({ status: "dry_run", dex: minter, token_out: mach });
+      if (!("calls" in result)) throw new Error("expected calls");
+      const [approve, swap] = result.calls;
+      expect(approve!.to).toBe(usdcToken);
+      expect(
+        (
+          decodeFunctionData({ abi: erc20Abi, data: approve!.data as Hex }).args as readonly [
+            string,
+          ]
+        )[0].toLowerCase(),
+      ).toBe(minter);
+      expect(swap!.to).toBe(minter);
+      expect(
+        decodeFunctionData({ abi: Abis.stablecoinDex, data: swap!.data as Hex }).functionName,
+      ).toBe(exactOut ? "swapExactAmountOut" : "swapExactAmountIn");
+    },
+  );
 
   it("returns an exact-input quote with bounded output and review calldata", async () => {
     await useTempHome();
