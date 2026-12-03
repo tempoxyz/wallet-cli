@@ -198,14 +198,14 @@ describe("swapTokens", () => {
   });
 
   it.each([
-    ["mainnet", "MACH", "0x5064705e33bda61e97bf10de7673f6dda79b225b", false],
+    ["mainnet", "MACH", "0xe4bf59ed84f55fde2f9ddc9337809003f4bb0af3", false],
     [
       "testnet",
       machToken(42431).toLowerCase(),
-      "0x8c6cd44b6503e497f2a5ec6aad86e4578b312a8c",
+      "0x90e980b369cc2f56f971c97d0a0c644cc32d1633",
       false,
     ],
-    ["mainnet", "mach", "0x5064705e33bda61e97bf10de7673f6dda79b225b", true],
+    ["mainnet", "mach", "0xe4bf59ed84f55fde2f9ddc9337809003f4bb0af3", true],
   ] as const)(
     "buys MACH on %s (%s) from its minter %s (exact-out %s)",
     async (network, token, minter, exactOut) => {
