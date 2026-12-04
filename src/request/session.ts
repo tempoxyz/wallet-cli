@@ -11,6 +11,7 @@ import {
   deleteSessionRecord,
   findReusableSessions,
   markSessionClosing,
+  markSessionInvalidated,
   type PersistedSessionRecord,
   preserveSessionCumulative,
   upsertSessionRecord,
@@ -241,6 +242,7 @@ export async function paySessionAndRetryRequest(
           `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent. The channel is closed on-chain${removed ? ", so its local record was removed" : ", but its local record could not be removed"}; check '${listCommand}' before retrying.`,
         );
       }
+      await markSessionInvalidated(reusable.channel_id).catch(() => undefined);
       if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
         const gracePeriod = await readGracePeriod({
           escrowContract: reusable.escrow_contract as Address,
@@ -255,8 +257,12 @@ export async function paySessionAndRetryRequest(
           ).catch(() => undefined);
         }
       }
+      const closeCommand = continuationCommand(
+        ["wallet", "sessions", "close", reusable.channel_id],
+        network,
+      );
       throw paymentOutcomeUnknownError(
-        `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept. Check '${listCommand}' before retrying.`,
+        `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept and marked non-reusable. Run '${closeCommand}' to close and withdraw it, or check '${listCommand}' before retrying.`,
       );
     }
     try {
@@ -390,6 +396,7 @@ async function reusableSessionRecord(
 
 export async function isSessionInvalidationResponse(response: Response) {
   if (response.status !== 404 && response.status !== 410) return false;
+  if (response.headers.get("payment-receipt")?.trim()) return false;
 
   const authenticate = response.headers.get("www-authenticate")?.toLowerCase() ?? "";
   if (authenticate.includes("mpp") || authenticate.includes("payment")) return true;

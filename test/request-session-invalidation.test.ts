@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 
 import { Challenge, Credential } from "mppx";
+import { Session as TempoSession } from "mppx/tempo";
+import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { Channel as TempoChannel } from "viem/tempo";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getOnChainChannel, readGracePeriod, readOnChainChannel } from "../src/payment/channel.js";
 import { readSessionRecordsByOrigin, upsertSessionRecord } from "../src/payment/session-store.js";
 import { runRequest } from "../src/request/run.js";
+import { isSessionInvalidationResponse } from "../src/request/session.js";
 import { usdcToken } from "../src/shared/constants.js";
 import { testPrivateKey, useTempHome } from "./helpers.js";
 
@@ -154,11 +157,22 @@ async function seedChannels(origin: string) {
   });
 }
 
-async function startServer(paidResponse: {
-  status: number;
-  headers?: Record<string, string>;
-  body: string;
-}) {
+async function startServer(
+  paidResponse:
+    | {
+        status: number;
+        headers?: Record<string, string>;
+        body: string;
+      }
+    | ((
+        authorization: string,
+        attempt: number,
+      ) => {
+        status: number;
+        headers?: Record<string, string>;
+        body: string;
+      }),
+) {
   const paidHeaders: string[] = [];
   let totalRequests = 0;
   const offer = Challenge.serialize(
@@ -183,8 +197,12 @@ async function startServer(paidResponse: {
       return;
     }
     paidHeaders.push(req.headers.authorization);
-    res.writeHead(paidResponse.status, paidResponse.headers);
-    res.end(paidResponse.body);
+    const reply =
+      typeof paidResponse === "function"
+        ? paidResponse(req.headers.authorization, paidHeaders.length)
+        : paidResponse;
+    res.writeHead(reply.status, reply.headers);
+    res.end(reply.body);
   });
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -258,19 +276,101 @@ it.each([
           channel_id: primaryChannelId,
           cumulative_amount: 2_000_000n,
           descriptor_json: descriptorFor(`0x${"1".repeat(64)}`),
+          invalidated_at: expect.any(Number),
           state: "active",
         }),
         expect.objectContaining({
           channel_id: secondaryChannelId,
           cumulative_amount: 1_000_000n,
           descriptor_json: descriptorFor(`0x${"2".repeat(64)}`),
+          invalidated_at: 0,
           state: "active",
         }),
       ]),
     );
     expect(records).toHaveLength(2);
+    expect(
+      records.find((record) => record.channel_id === primaryChannelId)?.invalidated_at,
+    ).toBeGreaterThan(0);
   },
 );
+
+it("skips a rejected open channel on a later explicit request and succeeds with a healthy sibling", async () => {
+  const server = await startServer((_authorization, attempt) => {
+    if (attempt === 1) {
+      return {
+        status: 410,
+        headers: { "content-type": "text/plain" },
+        body: "session channel expired",
+      };
+    }
+    return {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "payment-receipt": TempoSession.Precompile.Receipt.serializeSessionReceipt(
+          TempoSession.Precompile.Receipt.createSessionReceipt({
+            challengeId: "session-invalidation",
+            channelId: secondaryChannelId as Hex,
+            acceptedCumulative: 2_000_000n,
+            spent: 2_000_000n,
+          }),
+        ),
+      },
+      body: JSON.stringify({ ok: true }),
+    };
+  });
+  await seedChannels(server.origin);
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 0n,
+    deposit: 10_000_000n,
+    finalized: false,
+    settled: 0n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    message: expect.stringContaining(`wallet sessions close ${primaryChannelId}`),
+  });
+
+  // First request did not auto-retry; only the rejected primary channel was signed once.
+  expect(credentialOptions).toHaveLength(1);
+  expect(server.paidHeaders).toHaveLength(1);
+
+  // A subsequent explicit request skips the invalidated primary channel and uses the healthy sibling.
+  await expect(run(`${server.origin}/paid`)).resolves.toBeUndefined();
+  expect(credentialOptions).toEqual([
+    expect.objectContaining({
+      action: "voucher",
+      channelId: primaryChannelId,
+      cumulativeAmountRaw: "2000000",
+    }),
+    expect.objectContaining({
+      action: "voucher",
+      channelId: secondaryChannelId,
+      cumulativeAmountRaw: "2000000",
+    }),
+  ]);
+
+  const records = await readSessionRecordsByOrigin(server.origin);
+  expect(records.find((record) => record.channel_id === primaryChannelId)).toMatchObject({
+    cumulative_amount: 2_000_000n,
+    descriptor_json: descriptorFor(`0x${"1".repeat(64)}`),
+    state: "active",
+  });
+  expect(
+    records.find((record) => record.channel_id === primaryChannelId)?.invalidated_at,
+  ).toBeGreaterThan(0);
+  expect(records.find((record) => record.channel_id === secondaryChannelId)).toMatchObject({
+    accepted_cumulative: 2_000_000n,
+    cumulative_amount: 2_000_000n,
+    invalidated_at: 0,
+    server_spent: 2_000_000n,
+    state: "active",
+  });
+});
 
 it("marks the channel closing without deleting it or re-paying when closeRequestedAt is set on-chain", async () => {
   const server = await startServer({
@@ -332,6 +432,9 @@ it.each(["rpc error", "null"] as const)(
     expect(records.find((record) => record.channel_id === primaryChannelId)?.descriptor_json).toBe(
       descriptorFor(`0x${"1".repeat(64)}`),
     );
+    expect(
+      records.find((record) => record.channel_id === primaryChannelId)?.invalidated_at,
+    ).toBeGreaterThan(0);
   },
 );
 
@@ -385,4 +488,53 @@ it("keeps the record and surfaces E_HTTP for an ordinary upstream 404 without ch
   expect(getOnChainChannel).not.toHaveBeenCalled();
   expect(credentialOptions).toHaveLength(1);
   expect(await readSessionRecordsByOrigin(server.origin)).toHaveLength(2);
+});
+
+it("honors Payment-Receipt on upstream 404/410 responses even when the body mentions channel not found", async () => {
+  const receipt = TempoSession.Precompile.Receipt.serializeSessionReceipt(
+    TempoSession.Precompile.Receipt.createSessionReceipt({
+      challengeId: "session-invalidation",
+      channelId: primaryChannelId as Hex,
+      acceptedCumulative: 2_000_000n,
+      spent: 2_000_000n,
+    }),
+  );
+  await expect(
+    isSessionInvalidationResponse(
+      new Response(JSON.stringify({ error: "channel not found" }), {
+        status: 404,
+        headers: {
+          "content-type": "application/json",
+          "payment-receipt": receipt,
+        },
+      }),
+    ),
+  ).resolves.toBe(false);
+
+  const server = await startServer({
+    status: 404,
+    headers: {
+      "content-type": "application/json",
+      "payment-receipt": receipt,
+    },
+    body: JSON.stringify({ error: "channel not found" }),
+  });
+  await seedChannels(server.origin);
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_HTTP",
+  });
+
+  expect(getOnChainChannel).not.toHaveBeenCalled();
+  expect(credentialOptions).toHaveLength(1);
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary).toMatchObject({
+    accepted_cumulative: 2_000_000n,
+    cumulative_amount: 2_000_000n,
+    invalidated_at: 0,
+    server_spent: 2_000_000n,
+    state: "active",
+  });
 });
