@@ -1,6 +1,7 @@
 import { Errors } from "incur";
 import { Challenge, Credential, PaymentRequest } from "mppx";
 import { Mppx, session as tempoSession } from "mppx/client";
+import { Session as TempoSession } from "mppx/tempo";
 import { parseUnits, zeroAddress, type Address, type Hex } from "viem";
 import { Actions, Channel as TempoChannel } from "viem/tempo";
 
@@ -226,7 +227,14 @@ export async function paySessionAndRetryRequest(
       });
       if (recovered) return recovered;
     }
-    if (reusable && (await isSessionInvalidationResponse(response))) {
+    if (
+      reusable &&
+      (await isSessionInvalidationResponse(response, {
+        challengeId: challenge.id,
+        channelId: reusable.channel_id,
+        signedCumulative,
+      }))
+    ) {
       const network = requestNetwork(options);
       const onChain = await getOnChainChannel({
         channelId: reusable.channel_id as Hex,
@@ -242,7 +250,10 @@ export async function paySessionAndRetryRequest(
           `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent. The channel is closed on-chain${removed ? ", so its local record was removed" : ", but its local record could not be removed"}; check '${listCommand}' before retrying.`,
         );
       }
-      await markSessionInvalidated(reusable.channel_id).catch(() => undefined);
+      const invalidated = await markSessionInvalidated(reusable.channel_id)
+        .then(() => true)
+        .catch(() => false);
+      let markedClosing = false;
       if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
         const gracePeriod = await readGracePeriod({
           escrowContract: reusable.escrow_contract as Address,
@@ -250,19 +261,22 @@ export async function paySessionAndRetryRequest(
         }).catch(() => undefined);
         if (gracePeriod !== undefined) {
           const closeRequestedAt = Number(onChain.closeRequestedAt);
-          await markSessionClosing(
+          markedClosing = await markSessionClosing(
             reusable.channel_id,
             closeRequestedAt,
             closeRequestedAt + gracePeriod,
-          ).catch(() => undefined);
+          )
+            .then(() => true)
+            .catch(() => false);
         }
       }
       const closeCommand = continuationCommand(
         ["wallet", "sessions", "close", reusable.channel_id],
         network,
       );
+      const nonReusable = invalidated || markedClosing;
       throw paymentOutcomeUnknownError(
-        `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept and marked non-reusable. Run '${closeCommand}' to close and withdraw it, or check '${listCommand}' before retrying.`,
+        `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept${nonReusable ? " and marked non-reusable" : ", but could not be marked non-reusable"}. Run '${closeCommand}' to close and withdraw it, or check '${listCommand}' before retrying.`,
       );
     }
     try {
@@ -394,9 +408,48 @@ async function reusableSessionRecord(
   return undefined;
 }
 
-export async function isSessionInvalidationResponse(response: Response) {
+export type SessionReceiptExpectation = {
+  challengeId: string;
+  channelId: string;
+  signedCumulative: bigint;
+};
+
+function acknowledgesSessionVoucher(
+  response: Response,
+  expected: SessionReceiptExpectation | undefined,
+) {
+  if (!expected) return false;
+  const header = response.headers.get("payment-receipt")?.trim();
+  if (!header) return false;
+  try {
+    const receipt = TempoSession.Precompile.Receipt.deserializeSessionReceipt(header);
+    if (
+      receipt.method !== "tempo" ||
+      receipt.intent !== "session" ||
+      receipt.status !== "success"
+    ) {
+      return false;
+    }
+    if (receipt.channelId.toLowerCase() !== expected.channelId.toLowerCase()) return false;
+    if (receipt.challengeId !== expected.challengeId) return false;
+    const acceptedCumulative = BigInt(receipt.acceptedCumulative);
+    const serverSpent = BigInt(receipt.spent);
+    return (
+      serverSpent >= 0n &&
+      serverSpent <= acceptedCumulative &&
+      acceptedCumulative === expected.signedCumulative
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function isSessionInvalidationResponse(
+  response: Response,
+  expectedReceipt?: SessionReceiptExpectation,
+) {
   if (response.status !== 404 && response.status !== 410) return false;
-  if (response.headers.get("payment-receipt")?.trim()) return false;
+  if (acknowledgesSessionVoucher(response, expectedReceipt)) return false;
 
   const authenticate = response.headers.get("www-authenticate")?.toLowerCase() ?? "";
   if (authenticate.includes("mpp") || authenticate.includes("payment")) return true;

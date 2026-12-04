@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 
-import { Challenge, Credential } from "mppx";
+import { Challenge, Credential, Receipt } from "mppx";
 import { Session as TempoSession } from "mppx/tempo";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -8,7 +8,11 @@ import { Channel as TempoChannel } from "viem/tempo";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { getOnChainChannel, readGracePeriod, readOnChainChannel } from "../src/payment/channel.js";
-import { readSessionRecordsByOrigin, upsertSessionRecord } from "../src/payment/session-store.js";
+import {
+  markSessionInvalidated,
+  readSessionRecordsByOrigin,
+  upsertSessionRecord,
+} from "../src/payment/session-store.js";
 import { runRequest } from "../src/request/run.js";
 import { isSessionInvalidationResponse } from "../src/request/session.js";
 import { usdcToken } from "../src/shared/constants.js";
@@ -66,6 +70,14 @@ vi.mock("../src/payment/channel.js", async (importOriginal) => ({
   readGracePeriod: vi.fn(),
   readOnChainChannel: vi.fn(),
 }));
+
+vi.mock("../src/payment/session-store.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/payment/session-store.js")>();
+  return {
+    ...actual,
+    markSessionInvalidated: vi.fn(actual.markSessionInvalidated),
+  };
+});
 
 const primaryChannelId = `0x${"1".repeat(64)}`;
 const secondaryChannelId = `0x${"2".repeat(64)}`;
@@ -508,6 +520,11 @@ it("honors Payment-Receipt on upstream 404/410 responses even when the body ment
           "payment-receipt": receipt,
         },
       }),
+      {
+        challengeId: "session-invalidation",
+        channelId: primaryChannelId,
+        signedCumulative: 2_000_000n,
+      },
     ),
   ).resolves.toBe(false);
 
@@ -535,6 +552,129 @@ it("honors Payment-Receipt on upstream 404/410 responses even when the body ment
     cumulative_amount: 2_000_000n,
     invalidated_at: 0,
     server_spent: 2_000_000n,
+    state: "active",
+  });
+});
+
+it.each([
+  {
+    name: "a malformed Payment-Receipt header",
+    receipt: "not-a-valid-receipt",
+  },
+  {
+    name: "a non-session charge receipt",
+    receipt: Receipt.serialize({
+      method: "tempo",
+      reference: `0x${"9".repeat(64)}`,
+      status: "success",
+      timestamp: "2026-01-01T00:00:00.000Z",
+    }),
+  },
+  {
+    name: "a session receipt for a different channel",
+    receipt: TempoSession.Precompile.Receipt.serializeSessionReceipt(
+      TempoSession.Precompile.Receipt.createSessionReceipt({
+        challengeId: "session-invalidation",
+        channelId: secondaryChannelId as Hex,
+        acceptedCumulative: 2_000_000n,
+        spent: 2_000_000n,
+      }),
+    ),
+  },
+  {
+    name: "a session receipt for a different challenge",
+    receipt: TempoSession.Precompile.Receipt.serializeSessionReceipt(
+      TempoSession.Precompile.Receipt.createSessionReceipt({
+        challengeId: "other-challenge",
+        channelId: primaryChannelId as Hex,
+        acceptedCumulative: 2_000_000n,
+        spent: 2_000_000n,
+      }),
+    ),
+  },
+  {
+    name: "a stale session receipt for an earlier cumulative amount",
+    receipt: TempoSession.Precompile.Receipt.serializeSessionReceipt(
+      TempoSession.Precompile.Receipt.createSessionReceipt({
+        challengeId: "session-invalidation",
+        channelId: primaryChannelId as Hex,
+        acceptedCumulative: 1_000_000n,
+        spent: 1_000_000n,
+      }),
+    ),
+  },
+  {
+    name: "a session receipt whose spent exceeds acceptedCumulative",
+    receipt: TempoSession.Precompile.Receipt.serializeSessionReceipt(
+      TempoSession.Precompile.Receipt.createSessionReceipt({
+        challengeId: "session-invalidation",
+        channelId: primaryChannelId as Hex,
+        acceptedCumulative: 2_000_000n,
+        spent: 3_000_000n,
+      }),
+    ),
+  },
+])("still invalidates the open channel on 410 when $name is attached", async ({ receipt }) => {
+  const server = await startServer({
+    status: 410,
+    headers: {
+      "content-type": "text/plain",
+      "payment-receipt": receipt,
+    },
+    body: "session channel expired",
+  });
+  await seedChannels(server.origin);
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 0n,
+    deposit: 10_000_000n,
+    finalized: false,
+    settled: 0n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    message: expect.stringContaining("marked non-reusable"),
+  });
+
+  expect(getOnChainChannel).toHaveBeenCalledTimes(1);
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary?.descriptor_json).toBe(descriptorFor(`0x${"1".repeat(64)}`));
+  expect(primary?.invalidated_at).toBeGreaterThan(0);
+});
+
+it("reports when marking a rejected open channel non-reusable fails", async () => {
+  const server = await startServer({
+    status: 410,
+    headers: { "content-type": "text/plain" },
+    body: "session channel expired",
+  });
+  await seedChannels(server.origin);
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 0n,
+    deposit: 10_000_000n,
+    finalized: false,
+    settled: 0n,
+    token: usdcToken as `0x${string}`,
+  });
+  vi.mocked(markSessionInvalidated).mockRejectedValueOnce(new Error("database is locked"));
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    message: expect.stringContaining("could not be marked non-reusable"),
+  });
+
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary).toMatchObject({
+    channel_id: primaryChannelId,
+    descriptor_json: descriptorFor(`0x${"1".repeat(64)}`),
+    invalidated_at: 0,
     state: "active",
   });
 });
