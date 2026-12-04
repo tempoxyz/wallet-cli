@@ -82,10 +82,18 @@ const options = z.object({
     .boolean()
     .optional()
     .describe("Allow insecure TLS connections (skips certificate verification)"),
+  "allow-cross-origin-payment": z
+    .boolean()
+    .optional()
+    .describe("Allow payments after following a cross-origin redirect with -L"),
   "allow-insecure-payment": z
     .boolean()
     .optional()
     .describe("Allow payments when --insecure disables TLS certificate verification"),
+  "trust-proof-realm": z
+    .array(z.string())
+    .default([])
+    .describe("Allow signing a zero-amount Tempo proof for this challenge realm"),
   "user-agent": z.string().optional().describe("Override User-Agent"),
   "dump-header": z.string().optional().describe("Write response headers to file"),
   user: z.string().optional().describe("HTTP Basic auth credentials (user:pass)"),
@@ -258,6 +266,7 @@ type ParsedOptions = z.infer<typeof options>;
 
 function toRequestOptions(url: string, options: ParsedOptions): RequestOptions {
   return {
+    allowCrossOriginPayment: options["allow-cross-origin-payment"],
     allowInsecurePayment: options["allow-insecure-payment"],
     bearer: options.bearer,
     compressed: options.compressed,
@@ -302,6 +311,7 @@ function toRequestOptions(url: string, options: ParsedOptions): RequestOptions {
     sseJson: options["sse-json"],
     stream: options.stream,
     toon: options.toon,
+    trustProofRealms: options["trust-proof-realm"],
     url,
     user: options.user,
     userAgent: options["user-agent"],
@@ -468,9 +478,20 @@ function describeRequestCli() {
         help: "Allow insecure TLS connections (skips certificate verification)",
       },
       {
+        name: "allow_cross_origin_payment",
+        long: "--allow-cross-origin-payment",
+        help: "Allow payments after following a cross-origin redirect with -L",
+      },
+      {
         name: "allow_insecure_payment",
         long: "--allow-insecure-payment",
         help: "Allow payments when --insecure disables TLS certificate verification",
+      },
+      {
+        name: "trust_proof_realm",
+        long: "--trust-proof-realm",
+        value_name: "REALM",
+        help: "Allow signing a zero-amount Tempo proof for this challenge realm",
       },
       {
         name: "user_agent",

@@ -365,7 +365,7 @@ describe("Tempo DEX funding", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as { port: number };
 
-    await run([], `http://127.0.0.1:${port}/`);
+    await run(["--trust-proof-realm", "local"], `http://127.0.0.1:${port}/`);
 
     expect(paid).toHaveLength(1);
     expect(Credential.deserialize(paid[0]!).challenge.id).toBe("offer-0");

@@ -1233,13 +1233,17 @@ describe("request command", () => {
         "--connect-timeout",
         "2",
         "--insecure",
+        "--allow-cross-origin-payment",
         "--allow-insecure-payment",
+        "--trust-proof-realm",
+        "api.example.com",
         "--no-proxy",
         "--max-redirs",
         "3",
         "https://example.com",
       ]),
     ).toMatchObject({
+      allowCrossOriginPayment: true,
       allowInsecurePayment: true,
       connectTimeout: 2,
       insecure: true,
@@ -1247,6 +1251,7 @@ describe("request command", () => {
       maxSpend: "1.00",
       paymentIntent: "charge",
       noProxy: true,
+      trustProofRealms: ["api.example.com"],
       url: "https://example.com",
     });
   });
