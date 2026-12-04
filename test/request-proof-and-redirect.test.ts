@@ -3,20 +3,25 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { Challenge, Credential } from "mppx";
-import { Proof } from "mppx/tempo";
+import { Proof, machineTokenDeployments } from "mppx/tempo";
 import { MockAgent } from "undici";
 import { verifyTypedData, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { transferMach } from "../src/commands/transfer/mach.js";
 import { parseRequestArgs } from "../src/request/args.js";
 import {
+  chargeChallengeFromHeader,
+  isCanonicalZeroAmountProof,
   isZeroAmountProofChallenge,
   originOwnsRealm,
+  preparePaymentChallenge,
   validateProofRealm,
 } from "../src/request/challenge.js";
-import { payAndRetryRequest } from "../src/request/charge.js";
+import { chargeFallbackError, payAndRetryRequest } from "../src/request/charge.js";
 import { runRequest } from "../src/request/run.js";
+import { selectPayment } from "../src/request/select.js";
 import { cliBundle } from "./cli-bundle.js";
 import { testPrivateKey2, usdc } from "./helpers.js";
 
@@ -37,7 +42,12 @@ afterEach(async () => {
 
 function proofChallenge(
   realm: string,
-  overrides: { amount?: string; id?: string; chainId?: number } = {},
+  overrides: {
+    amount?: string;
+    id?: string;
+    chainId?: number;
+    recipient?: string | undefined;
+  } = {},
 ) {
   return Challenge.from({
     id: overrides.id ?? "proof-challenge",
@@ -47,6 +57,7 @@ function proofChallenge(
     request: {
       amount: overrides.amount ?? "0",
       currency: usdc,
+      ...(overrides.recipient ? { recipient: overrides.recipient } : {}),
       methodDetails: { chainId: overrides.chainId ?? 4217 },
     },
   });
@@ -122,7 +133,25 @@ describe("zero-amount Tempo proof realm ownership", () => {
     expect(isZeroAmountProofChallenge(proofChallenge("api.example.com", { amount: "00" }))).toBe(
       true,
     );
+    expect(isZeroAmountProofChallenge(proofChallenge("api.example.com", { amount: "0x0" }))).toBe(
+      true,
+    );
+    expect(isZeroAmountProofChallenge(proofChallenge("api.example.com", { amount: " 0 " }))).toBe(
+      true,
+    );
     expect(isZeroAmountProofChallenge(paidChargeChallenge("api.example.com", "1"))).toBe(false);
+    expect(isZeroAmountProofChallenge(proofChallenge("api.example.com", { amount: "" }))).toBe(
+      false,
+    );
+    expect(isCanonicalZeroAmountProof(proofChallenge("api.example.com", { amount: "0" }))).toBe(
+      true,
+    );
+    expect(isCanonicalZeroAmountProof(proofChallenge("api.example.com", { amount: "00" }))).toBe(
+      false,
+    );
+    expect(isCanonicalZeroAmountProof(proofChallenge("api.example.com", { amount: "0x0" }))).toBe(
+      false,
+    );
   });
 
   it("rejects empty --trust-proof-realm values", () => {
@@ -133,56 +162,64 @@ describe("zero-amount Tempo proof realm ownership", () => {
 
   it.each([
     { name: "relayed third-party realm", realm: "target.example", amount: "0" },
-    { name: "multi-zero relayed realm", realm: "target.example", amount: "00" },
+    {
+      name: "multi-zero relayed realm",
+      realm: "target.example",
+      amount: "00",
+      recipient: "0x0000000000000000000000000000000000000001",
+    },
     { name: "plain HTTP loopback host realm", realm: "127.0.0.1", amount: "0" },
-  ])("rejects a zero-amount proof for $name before signing", async ({ realm, amount }) => {
-    let requests = 0;
-    let authenticated = 0;
-    const challenge = proofChallenge(realm, { amount });
-    const server = await startServer((req, res) => {
-      requests++;
-      if (req.headers.authorization?.startsWith("Payment ")) {
-        authenticated++;
-        res.end("ok");
-        return;
-      }
-      res.writeHead(402, { "www-authenticate": Challenge.serialize(challenge) });
-      res.end("Payment Required");
-    });
+  ])(
+    "rejects a zero-amount proof for $name before signing",
+    async ({ realm, amount, recipient }) => {
+      let requests = 0;
+      let authenticated = 0;
+      const challenge = proofChallenge(realm, { amount, recipient });
+      const server = await startServer((req, res) => {
+        requests++;
+        if (req.headers.authorization?.startsWith("Payment ")) {
+          authenticated++;
+          res.end("ok");
+          return;
+        }
+        res.writeHead(402, { "www-authenticate": Challenge.serialize(challenge) });
+        res.end("Payment Required");
+      });
 
-    const io = { stdout: capture(), stderr: capture() };
-    await expect(
-      runRequest(["--private-key", testPrivateKey2, "--max-spend", "0", server.url()], io),
-    ).rejects.toMatchObject({
-      code: "E_PAYMENT",
-      message: expect.stringContaining("--trust-proof-realm"),
-    });
-    expect(requests).toBe(1);
-    expect(authenticated).toBe(0);
-    expect(io.stderr.text()).toBe("");
+      const io = { stdout: capture(), stderr: capture() };
+      await expect(
+        runRequest(["--private-key", testPrivateKey2, "--max-spend", "0", server.url()], io),
+      ).rejects.toMatchObject({
+        code: "E_PAYMENT",
+        message: expect.stringContaining("--trust-proof-realm"),
+      });
+      expect(requests).toBe(1);
+      expect(authenticated).toBe(0);
+      expect(io.stderr.text()).toBe("");
 
-    // Direct payAndRetryRequest callers enforce the same realm rule before signing.
-    const directResponse = new Response("Payment Required", {
-      status: 402,
-      headers: { "www-authenticate": Challenge.serialize(challenge) },
-    });
-    const directOptions = parseRequestArgs([
-      "--private-key",
-      testPrivateKey2,
-      "--max-spend",
-      "0",
-      server.url(),
-    ]);
-    await expect(
-      payAndRetryRequest(
-        directResponse,
-        { init: { method: "GET", headers: new Headers() }, url: server.url() },
-        directOptions,
-        capture(),
-      ),
-    ).rejects.toMatchObject({ code: "E_PAYMENT" });
-    expect(authenticated).toBe(0);
-  });
+      // Direct payAndRetryRequest callers enforce the same realm rule before signing.
+      const directResponse = new Response("Payment Required", {
+        status: 402,
+        headers: { "www-authenticate": Challenge.serialize(challenge) },
+      });
+      const directOptions = parseRequestArgs([
+        "--private-key",
+        testPrivateKey2,
+        "--max-spend",
+        "0",
+        server.url(),
+      ]);
+      await expect(
+        payAndRetryRequest(
+          directResponse,
+          { init: { method: "GET", headers: new Headers() }, url: server.url() },
+          directOptions,
+          capture(),
+        ),
+      ).rejects.toMatchObject({ code: "E_PAYMENT" });
+      expect(authenticated).toBe(0);
+    },
+  );
 
   it("escapes control characters in refused proof realm error messages", () => {
     let caught: unknown;
@@ -194,6 +231,294 @@ describe("zero-amount Tempo proof realm ownership", () => {
     expect(caught).toMatchObject({ code: "E_PAYMENT" });
     expect((caught as Error).message).not.toContain("\x1b");
     expect((caught as Error).message).toContain("\\u001b");
+    expect((caught as Error).message).toContain(
+      "pass --trust-proof-realm with the exact realm to allow it for this request",
+    );
+    expect((caught as Error).message).not.toContain("--trust-proof-realm 'bad");
+
+    let zwjCaught: unknown;
+    try {
+      validateProofRealm(
+        proofChallenge("issuer\u200d.example"),
+        "https://other.example/resource",
+        {},
+      );
+    } catch (error) {
+      zwjCaught = error;
+    }
+    expect(zwjCaught).toMatchObject({ code: "E_PAYMENT" });
+    expect((zwjCaught as Error).message).toContain("\\u200d");
+    expect((zwjCaught as Error).message).toContain(
+      "pass --trust-proof-realm with the exact realm to allow it for this request",
+    );
+
+    let printableCaught: unknown;
+    try {
+      validateProofRealm(proofChallenge("target.example"), "https://other.example/resource", {});
+    } catch (error) {
+      printableCaught = error;
+    }
+    expect(printableCaught).toMatchObject({ code: "E_PAYMENT" });
+    expect((printableCaught as Error).message).toContain(
+      "pass --trust-proof-realm target.example to allow it for this request",
+    );
+  });
+
+  it("keeps the Tempo proof refusal instead of falling over to an EVM offer", async () => {
+    const evmChallenge = Challenge.from({
+      id: "evm-charge",
+      realm: "other.example",
+      method: "evm",
+      intent: "charge",
+      request: {
+        amount: "100000",
+        currency: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        recipient: "0x00000000000000000000000000000000000000a1",
+        methodDetails: { chainId: 8453 },
+      },
+    });
+    const header = [proofChallenge("target.example"), evmChallenge]
+      .map(Challenge.serialize)
+      .join(", ");
+
+    let requests = 0;
+    let paidAttempts = 0;
+    const server = await startServer((req, res) => {
+      requests++;
+      if (req.headers.authorization?.startsWith("Payment ")) {
+        paidAttempts++;
+        res.end("paid");
+        return;
+      }
+      res.writeHead(402, { "www-authenticate": header });
+      res.end("Payment Required");
+    });
+
+    const response = new Response("Payment Required", {
+      status: 402,
+      headers: { "www-authenticate": header },
+    });
+    const options = parseRequestArgs(["--funding", "auto", server.url()]);
+    expect(await selectPayment(response, options, server.url())).toEqual({ kind: "tempo" });
+
+    const io = { stdout: capture(), stderr: capture() };
+    await expect(
+      runRequest(["--funding", "auto", "--private-key", testPrivateKey2, server.url()], io),
+    ).rejects.toMatchObject({
+      code: "E_PAYMENT",
+      message: expect.stringContaining("--trust-proof-realm"),
+    });
+    expect(requests).toBe(1);
+    expect(paidAttempts).toBe(0);
+  });
+
+  it("selects a canonical zero-amount proof ahead of a non-canonical all-zero offer", async () => {
+    const nonCanonical = proofChallenge("target.example", { id: "non-canonical", amount: "00" });
+    const canonical = proofChallenge("target.example", { id: "canonical", amount: "0" });
+    const header = [nonCanonical, canonical].map(Challenge.serialize).join(", ");
+
+    const response = new Response("Payment Required", {
+      status: 402,
+      headers: { "www-authenticate": header },
+    });
+    const options = parseRequestArgs([
+      "--trust-proof-realm",
+      "target.example",
+      "https://relay.example/resource",
+    ]);
+    const prepared = preparePaymentChallenge(response, options, "https://relay.example/resource");
+    expect(prepared.challenge.id).toBe("canonical");
+
+    let receivedCredential: string | undefined;
+    const server = await startServer((req, res) => {
+      if (req.headers.authorization?.startsWith("Payment ")) {
+        receivedCredential = req.headers.authorization;
+        res.end("canonical ok");
+        return;
+      }
+      res.writeHead(402, { "www-authenticate": header });
+      res.end("Payment Required");
+    });
+    const io = { stdout: capture(), stderr: capture() };
+    await runRequest(
+      [
+        "--private-key",
+        testPrivateKey2,
+        "--max-spend",
+        "0",
+        "--trust-proof-realm",
+        "target.example",
+        server.url(),
+      ],
+      io,
+    );
+    expect(io.stdout.text()).toBe("canonical ok");
+    expect(receivedCredential).toBeDefined();
+    expect(Credential.deserialize(receivedCredential!).challenge.id).toBe("canonical");
+  });
+
+  it("rejects zero-amount proof challenges in MACH transfer", async () => {
+    const machProof = Challenge.from({
+      id: "mach-proof",
+      realm: "target.example",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "0",
+        currency: usdc,
+        methodDetails: { chainId: 4217, machineTokenEnabled: true },
+      },
+    });
+    await expect(
+      transferMach({
+        options: {
+          network: "mainnet",
+          "max-spend": "1",
+          "mpp-challenge": Challenge.serialize(machProof),
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "E_PAYMENT",
+      message: expect.stringContaining("zero-amount proof"),
+    });
+  });
+
+  it("skips untrusted or non-canonical zero-amount proofs in session fallback advice", () => {
+    const recipient = "0x0000000000000000000000000000000000000001";
+    const session = Challenge.from({
+      id: "session-offer",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000",
+        currency: usdc,
+        recipient,
+        methodDetails: { chainId: 4217, sessionProtocol: "v2" },
+      },
+    });
+    const untrustedProof = Challenge.from({
+      id: "untrusted-proof",
+      realm: "other.example",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "0",
+        currency: usdc,
+        recipient,
+        methodDetails: { chainId: 4217 },
+      },
+    });
+    const nonCanonicalProof = Challenge.from({
+      id: "non-canonical-proof",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "00",
+        currency: usdc,
+        recipient,
+        methodDetails: { chainId: 4217 },
+      },
+    });
+    const trustedProof = Challenge.from({
+      id: "trusted-proof",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "0",
+        currency: usdc,
+        recipient,
+        methodDetails: { chainId: 4217 },
+      },
+    });
+    const paidCharge = paidChargeChallenge("api.example.com", "15000");
+    const options = parseRequestArgs(["https://api.example.com/v1"]);
+
+    // Untrusted and non-canonical zero proofs are skipped in favor of a payable paid charge.
+    const fallbackHeader = [session, untrustedProof, nonCanonicalProof, paidCharge]
+      .map(Challenge.serialize)
+      .join(", ");
+    expect(
+      chargeChallengeFromHeader(fallbackHeader, session, options, "https://api.example.com/v1")?.id,
+    ).toBe("paid-charge");
+    expect(
+      chargeFallbackError(
+        fallbackHeader,
+        session,
+        options,
+        new Error("session failed"),
+        "https://api.example.com/v1",
+      )?.message,
+    ).toContain("--max-spend 0.015 --payment-intent charge");
+
+    // When only an untrusted zero proof is present, no charge fallback is recommended.
+    const untrustedOnly = [session, untrustedProof].map(Challenge.serialize).join(", ");
+    expect(
+      chargeFallbackError(
+        untrustedOnly,
+        session,
+        options,
+        new Error("session failed"),
+        "https://api.example.com/v1",
+      ),
+    ).toBeUndefined();
+
+    // A canonical zero proof owned by the request origin or explicitly trusted is allowed.
+    const ownedHeader = [session, trustedProof, paidCharge].map(Challenge.serialize).join(", ");
+    expect(
+      chargeChallengeFromHeader(ownedHeader, session, options, "https://api.example.com/v1")?.id,
+    ).toBe("trusted-proof");
+    const trustedOptions = parseRequestArgs([
+      "--trust-proof-realm",
+      "other.example",
+      "https://api.example.com/v1",
+    ]);
+    expect(
+      chargeChallengeFromHeader(
+        untrustedOnly,
+        session,
+        trustedOptions,
+        "https://api.example.com/v1",
+      )?.id,
+    ).toBe("untrusted-proof");
+  });
+
+  it("keeps the proof-realm refusal when paired with an unfunded MACH session", async () => {
+    const machSession = Challenge.from({
+      id: "mach-session",
+      realm: "target.example",
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000",
+        currency: machineTokenDeployments[4217].token,
+        recipient: "0x0000000000000000000000000000000000000001",
+        methodDetails: {
+          chainId: 4217,
+          sessionProtocol: "v2",
+          feeToken: usdc,
+        },
+      },
+    });
+    const header = [machSession, proofChallenge("target.example")]
+      .map(Challenge.serialize)
+      .join(", ");
+    const server = await startServer((_req, res) => {
+      res.writeHead(402, { "www-authenticate": header });
+      res.end("Payment Required");
+    });
+
+    await expect(
+      runRequest(["--private-key", testPrivateKey2, server.url()], {
+        stdout: capture(),
+        stderr: capture(),
+      }),
+    ).rejects.toMatchObject({
+      code: "E_PAYMENT",
+      message: expect.stringContaining("--trust-proof-realm"),
+    });
   });
 
   it("enforces proof realm and cross-origin redirect flags through the request CLI entrypoint", async () => {
@@ -569,5 +894,57 @@ describe("pre-payment cross-origin redirect handling", () => {
       ),
     ).rejects.toMatchObject({ code: "E_PAYMENT_OUTCOME_UNKNOWN" });
     expect(thirdOriginRequests).toBe(0);
+  });
+
+  it("refuses to pay after a cross-origin redirect round trip back to the requested origin", async () => {
+    let authenticated = 0;
+    const challenge = proofChallenge("roundtrip-realm");
+    let hopOrigin = "";
+    const origin = await startServer((req, res) => {
+      if (req.url === "/start") {
+        res.writeHead(302, { location: `${hopOrigin}/bounce` });
+        res.end();
+        return;
+      }
+      if (req.headers.authorization?.startsWith("Payment ")) {
+        authenticated++;
+        res.end("roundtrip ok");
+        return;
+      }
+      res.writeHead(402, { "www-authenticate": Challenge.serialize(challenge) });
+      res.end("Payment Required");
+    });
+    const hop = await startServer((_req, res) => {
+      res.writeHead(302, { location: origin.url("/paid") });
+      res.end();
+    });
+    hopOrigin = hop.origin;
+
+    await expect(
+      runRequest(["-L", "--private-key", testPrivateKey2, origin.url("/start")], {
+        stdout: capture(),
+        stderr: capture(),
+      }),
+    ).rejects.toMatchObject({
+      code: "E_PAYMENT",
+      message: expect.stringContaining(`via ${hop.origin}`),
+    });
+    expect(authenticated).toBe(0);
+
+    const io = { stdout: capture(), stderr: capture() };
+    await runRequest(
+      [
+        "-L",
+        "--allow-cross-origin-payment",
+        "--trust-proof-realm",
+        "roundtrip-realm",
+        "--private-key",
+        testPrivateKey2,
+        origin.url("/start"),
+      ],
+      io,
+    );
+    expect(io.stdout.text()).toBe("roundtrip ok");
+    expect(authenticated).toBe(1);
   });
 });

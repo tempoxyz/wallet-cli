@@ -30,13 +30,30 @@ export function hasSupportedCredentialHeader(challenge: Challenge.Challenge) {
 }
 
 /**
+ * Whether a challenge is a canonical zero-amount Tempo proof (`amount: "0"`), which the
+ * requirement parser accepts as a zero-amount charge.
+ */
+export function isCanonicalZeroAmountProof(challenge: Challenge.Challenge) {
+  return (
+    challenge.method === "tempo" &&
+    challenge.intent === "charge" &&
+    (challenge.request as Record<string, unknown>).amount === "0"
+  );
+}
+
+/**
  * Whether a challenge is a zero-amount Tempo charge, which mppx authorizes with an EIP-712
  * `Proof(account, challengeId, realm)` rather than a token transfer.
  */
 export function isZeroAmountProofChallenge(challenge: Challenge.Challenge) {
   if (challenge.method !== "tempo" || challenge.intent !== "charge") return false;
   const amount = (challenge.request as Record<string, unknown>).amount;
-  return typeof amount === "string" && /^\d+$/.test(amount) && BigInt(amount) === 0n;
+  if (typeof amount !== "string" || amount.trim() === "") return false;
+  try {
+    return BigInt(amount) === 0n;
+  } catch {
+    return false;
+  }
 }
 
 function isAscii(value: string) {
@@ -64,6 +81,15 @@ export function originOwnsRealm(requestUrl: string, realm: string) {
   return Boolean(host) && isAscii(host) && host.toLowerCase() === realm.toLowerCase();
 }
 
+/** Whether `realm` is owned by `requestUrl` or explicitly trusted via `--trust-proof-realm`. */
+export function isTrustedProofRealm(
+  realm: string,
+  requestUrl: string,
+  options: Pick<RequestOptions, "trustProofRealms">,
+) {
+  return originOwnsRealm(requestUrl, realm) || Boolean(options.trustProofRealms?.includes(realm));
+}
+
 /**
  * Ensures a zero-amount Tempo proof is only signed for a realm owned by `requestUrl` or
  * explicitly trusted with `--trust-proof-realm`.
@@ -74,17 +100,20 @@ export function validateProofRealm(
   options: Pick<RequestOptions, "trustProofRealms">,
 ) {
   if (!isZeroAmountProofChallenge(challenge)) return;
-  if (originOwnsRealm(requestUrl, challenge.realm)) return;
-  if (options.trustProofRealms?.includes(challenge.realm)) return;
+  if (isTrustedProofRealm(challenge.realm, requestUrl, options)) return;
   let origin: string;
   try {
     origin = new URL(requestUrl).origin;
   } catch {
     origin = requestUrl;
   }
-  const realm = escapeInvisible(challenge.realm);
+  const displayRealm = escapeInvisible(challenge.realm);
+  const overrideHint =
+    displayRealm === challenge.realm
+      ? `pass --trust-proof-realm ${shellQuote(challenge.realm)}`
+      : "pass --trust-proof-realm with the exact realm";
   throw paymentError(
-    `Refusing to sign a zero-amount Tempo proof for realm ${JSON.stringify(realm)} from ${escapeInvisible(origin)}; pass --trust-proof-realm ${shellQuote(realm)} to allow it for this request`,
+    `Refusing to sign a zero-amount Tempo proof for realm ${JSON.stringify(displayRealm)} from ${escapeInvisible(origin)}; ${overrideHint} to allow it for this request`,
   );
 }
 
@@ -138,8 +167,9 @@ export function preparePaymentChallenge(
     charges.find(
       (offer) =>
         offer.intent === "charge" &&
-        (isZeroAmountProofChallenge(offer) ||
-          listed.has(stringValue(offer.request.currency).toLowerCase())),
+        (isCanonicalZeroAmountProof(offer) ||
+          (!isZeroAmountProofChallenge(offer) &&
+            listed.has(stringValue(offer.request.currency).toLowerCase()))),
     ) ?? charges[0];
   // In auto intent, `--mach` asks for a one-time charge, so a MACH session is used only when the
   // server offers no machine-enabled charge.
@@ -168,7 +198,6 @@ export function preparePaymentChallenge(
     throw paymentError("Payment challenge is expired or has an invalid expiry");
   enforceMaxSpend(challenge, options);
   validatePaymentAddresses(challenge);
-  if (!options.dryRun) validateProofRealm(challenge, requestUrl, options);
   const deployment = machineTokenDeployments[expectedChain as keyof typeof machineTokenDeployments];
   if (
     isMachPaymentToken(stringValue(challenge.request.currency)) &&
@@ -285,6 +314,7 @@ export function chargeChallengeFromHeader(
   header: string | null,
   sessionChallenge: Challenge.Challenge,
   options: RequestOptions,
+  requestUrl = options.url,
 ) {
   if (!header) return undefined;
   try {
@@ -298,6 +328,12 @@ export function chargeChallengeFromHeader(
         if (challenge.method !== "tempo" || challenge.intent !== "charge") return false;
         // Recommend only charges the paid retry would accept.
         if (!hasSupportedCredentialHeader(challenge)) return false;
+        if (
+          isZeroAmountProofChallenge(challenge) &&
+          (!isCanonicalZeroAmountProof(challenge) ||
+            !isTrustedProofRealm(challenge.realm, requestUrl, options))
+        )
+          return false;
         const request = challenge.request as Record<string, unknown>;
         const methodDetails = getRecord(request.methodDetails);
         return (
@@ -438,7 +474,7 @@ function validatePaymentAddresses(challenge: Challenge.Challenge) {
   const request = challenge.request as Record<string, unknown>;
   if (!isAddress(stringValue(request.currency)))
     throw paymentError("Payment challenge is missing a valid currency address");
-  const isProof = isZeroAmountProofChallenge(challenge);
+  const isProof = isCanonicalZeroAmountProof(challenge);
   if (!isProof && !isAddress(stringValue(request.recipient)))
     throw paymentError("Payment challenge is missing a valid recipient address");
 }

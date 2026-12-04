@@ -60,6 +60,7 @@ export async function payAndRetryRequest(
     options,
     request.url,
   );
+  validateProofRealm(selectedChallenge, request.url, options);
   // Policy refuses a charge before anything names the payer.
   if (selectedChallenge.intent !== "session") await checkCharge(selectedChallenge, options);
   writePrivateKeyNotice(stderr, options);
@@ -80,9 +81,9 @@ export async function payAndRetryRequest(
     } catch (error) {
       // A session refused by the cap still names a one-time charge within it.
       if (options.paymentIntent === "auto" && error instanceof MaxSpendExceededError)
-        error.charge = chargeWithinCap(header, sessionChallenge, options);
+        error.charge = chargeWithinCap(header, sessionChallenge, options, request.url);
       if (options.paymentIntent === "auto" && fallsBackToCharge(error))
-        throw chargeFallbackError(header, sessionChallenge, options, error) ?? error;
+        throw chargeFallbackError(header, sessionChallenge, options, error, request.url) ?? error;
       throw error;
     }
     return response;
@@ -408,8 +409,9 @@ export function chargeFallbackError(
   sessionChallenge: Challenge.Challenge,
   options: RequestOptions,
   reason: unknown,
+  requestUrl = options.url,
 ) {
-  const challenge = chargeChallengeFromHeader(header, sessionChallenge, options);
+  const challenge = chargeChallengeFromHeader(header, sessionChallenge, options, requestUrl);
   if (!challenge) return undefined;
   const amount = challengeAmount(challenge);
   if (options.maxSpend && amount > parseUnits(options.maxSpend, 6)) return undefined;
@@ -425,8 +427,9 @@ function chargeWithinCap(
   header: string | null,
   sessionChallenge: Challenge.Challenge,
   options: RequestOptions,
+  requestUrl = options.url,
 ) {
-  const challenge = chargeChallengeFromHeader(header, sessionChallenge, options);
+  const challenge = chargeChallengeFromHeader(header, sessionChallenge, options, requestUrl);
   try {
     const amount = challenge ? challengeAmount(challenge) : undefined;
     if (amount !== undefined && amount <= parseUnits(spendCap(options), 6))

@@ -37,7 +37,7 @@ export async function executeRequest(options: RequestOptions, io: RequestRunOpti
   const started = Date.now();
   const plan = await buildFetchRequest(options);
   const method = plan.init.method ?? "GET";
-  let { request, response } = await fetchWithRetries(plan, options);
+  let { request, response, crossedOrigin } = await fetchWithRetries(plan, options);
 
   let paid = false;
 
@@ -68,10 +68,18 @@ export async function executeRequest(options: RequestOptions, io: RequestRunOpti
         );
       const requestedOrigin = new URL(options.url).origin;
       const challengedOrigin = new URL(request.url).origin;
-      if (!options.allowCrossOriginPayment && challengedOrigin !== requestedOrigin)
+      if (
+        !options.allowCrossOriginPayment &&
+        (challengedOrigin !== requestedOrigin || crossedOrigin)
+      ) {
+        const detail =
+          challengedOrigin !== requestedOrigin
+            ? `from ${escapeInvisible(requestedOrigin)} to ${escapeInvisible(challengedOrigin)}`
+            : `from ${escapeInvisible(requestedOrigin)} via ${escapeInvisible(crossedOrigin!)}`;
         throw paymentError(
-          `Refusing to pay after a cross-origin redirect from ${escapeInvisible(requestedOrigin)} to ${escapeInvisible(challengedOrigin)}; request ${escapeInvisible(request.url)} directly or pass --allow-cross-origin-payment to override`,
+          `Refusing to pay after a cross-origin redirect ${detail}; request ${escapeInvisible(request.url)} directly or pass --allow-cross-origin-payment to override`,
         );
+      }
     }
     // Only payment depends on the network, so free requests never read the wallet store.
     options.network = (await resolvePaymentNetwork(options)).name;
