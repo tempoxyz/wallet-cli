@@ -1,10 +1,10 @@
 import { Errors } from "incur";
 import { Challenge, Credential, PaymentRequest } from "mppx";
 import { Mppx, session as tempoSession } from "mppx/client";
-import { parseUnits, zeroAddress, type Address } from "viem";
+import { parseUnits, zeroAddress, type Address, type Hex } from "viem";
 import { Actions, Channel as TempoChannel } from "viem/tempo";
 
-import { readGracePeriod, readOnChainChannel } from "../payment/channel.js";
+import { getOnChainChannel, readGracePeriod, readOnChainChannel } from "../payment/channel.js";
 import { paymentReceipt, receiptTxHash } from "../payment/receipt.js";
 import { requireSessionDescriptor } from "../payment/session-descriptor.js";
 import {
@@ -15,8 +15,9 @@ import {
   preserveSessionCumulative,
   upsertSessionRecord,
 } from "../payment/session-store.js";
-import { paymentError } from "../shared/errors.js";
+import { paymentError, paymentOutcomeUnknownError } from "../shared/errors.js";
 import { createTempoPublicClient, networkName } from "../shared/network.js";
+import { continuationCommand } from "../shared/next.js";
 import { getRecord, nowSeconds, sanitizeText, stringValue } from "../shared/utils.js";
 import {
   isMachSession,
@@ -148,7 +149,6 @@ export async function paySessionAndRetryRequest(
   request: FetchPlan,
   options: RequestOptions,
   challenge: Challenge.Challenge,
-  skipChannelId?: string | undefined,
 ) {
   try {
     const details = sessionDetails(challenge, request.url, options);
@@ -157,7 +157,6 @@ export async function paySessionAndRetryRequest(
       details,
       identity,
       options,
-      { skipChannelId },
     );
     const challengeResponse = tempoPaymentChallengeResponse(paymentRequiredResponse);
     const payment = Mppx.create({
@@ -227,18 +226,37 @@ export async function paySessionAndRetryRequest(
       if (recovered) return recovered;
     }
     if (reusable && (await isSessionInvalidationResponse(response))) {
-      try {
-        await deleteSessionRecord(reusable.channel_id);
-      } catch {
-        paidResponseFailures.add(response);
-        return response;
+      const network = requestNetwork(options);
+      const onChain = await getOnChainChannel({
+        channelId: reusable.channel_id as Hex,
+        escrowContract: reusable.escrow_contract as Address,
+        network,
+      }).catch(() => undefined);
+      const listCommand = continuationCommand(["wallet", "sessions", "list"], network);
+      if (onChain?.finalized) {
+        const removed = await deleteSessionRecord(reusable.channel_id)
+          .then(() => true)
+          .catch(() => false);
+        throw paymentOutcomeUnknownError(
+          `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent. The channel is closed on-chain${removed ? ", so its local record was removed" : ", but its local record could not be removed"}; check '${listCommand}' before retrying.`,
+        );
       }
-      return paySessionAndRetryRequest(
-        paymentRequiredResponse,
-        request,
-        options,
-        challenge,
-        reusable.channel_id,
+      if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
+        const gracePeriod = await readGracePeriod({
+          escrowContract: reusable.escrow_contract as Address,
+          network,
+        }).catch(() => undefined);
+        if (gracePeriod !== undefined) {
+          const closeRequestedAt = Number(onChain.closeRequestedAt);
+          await markSessionClosing(
+            reusable.channel_id,
+            closeRequestedAt,
+            closeRequestedAt + gracePeriod,
+          ).catch(() => undefined);
+        }
+      }
+      throw paymentOutcomeUnknownError(
+        `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept. Check '${listCommand}' before retrying.`,
       );
     }
     try {
@@ -275,8 +293,6 @@ type SessionPayer = Pick<PaymentIdentity, "address" | "signerAddress">;
 type SessionPlanOptions = {
   /** Decide as a payment does, but keep stale records for the payment to delete and bound RPC reads. */
   dryRun?: boolean | undefined;
-  /** A channel the server just invalidated. */
-  skipChannelId?: string | undefined;
 };
 
 /**
@@ -328,8 +344,6 @@ async function reusableSessionRecord(
     token: details.token,
   });
   for (const record of records) {
-    if (plan.skipChannelId && record.channel_id.toLowerCase() === plan.skipChannelId.toLowerCase())
-      continue;
     // A v2 record without its descriptor can never sign a voucher; try the next one.
     if (
       record.escrow_contract.toLowerCase() === TempoChannel.address.toLowerCase() &&

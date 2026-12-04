@@ -1,0 +1,388 @@
+import { createServer } from "node:http";
+
+import { Challenge, Credential } from "mppx";
+import { privateKeyToAccount } from "viem/accounts";
+import { Channel as TempoChannel } from "viem/tempo";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { getOnChainChannel, readGracePeriod, readOnChainChannel } from "../src/payment/channel.js";
+import { readSessionRecordsByOrigin, upsertSessionRecord } from "../src/payment/session-store.js";
+import { runRequest } from "../src/request/run.js";
+import { usdcToken } from "../src/shared/constants.js";
+import { testPrivateKey, useTempHome } from "./helpers.js";
+
+const { credentialOptions } = vi.hoisted(() => ({
+  credentialOptions: [] as unknown[],
+}));
+
+vi.mock("mppx/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("mppx/client")>();
+  return {
+    ...actual,
+    Mppx: {
+      ...actual.Mppx,
+      create: () => ({
+        onChallengeReceived: () => undefined,
+        createCredential: async (response: Response, options?: unknown) => {
+          credentialOptions.push(options);
+          const record = (options ?? {}) as Record<string, unknown>;
+          return Credential.serialize({
+            challenge: Challenge.fromResponseList(response)[0]!,
+            payload: {
+              action: record.action ?? "open",
+              channelId: record.channelId ?? newChannelId,
+            },
+          });
+        },
+        transport: {
+          setCredential: (init: RequestInit, credential: string) => {
+            const headers = new Headers(init.headers);
+            headers.set("authorization", credential);
+            return { ...init, headers };
+          },
+        },
+      }),
+    },
+  };
+});
+
+vi.mock("viem/tempo", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("viem/tempo")>();
+  return {
+    ...actual,
+    Actions: {
+      ...actual.Actions,
+      token: { ...actual.Actions.token, getBalance: async () => ({ amount: 1_000_000_000n }) },
+    },
+  };
+});
+
+vi.mock("../src/payment/channel.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/payment/channel.js")>()),
+  getOnChainChannel: vi.fn(),
+  readGracePeriod: vi.fn(),
+  readOnChainChannel: vi.fn(),
+}));
+
+const primaryChannelId = `0x${"1".repeat(64)}`;
+const secondaryChannelId = `0x${"2".repeat(64)}`;
+const newChannelId = `0x${"3".repeat(64)}`;
+const payer = privateKeyToAccount(testPrivateKey).address.toLowerCase();
+const payee = "0x0000000000000000000000000000000000000001";
+const servers: ReturnType<typeof createServer>[] = [];
+
+beforeEach(async () => {
+  await useTempHome();
+  vi.stubEnv("TEMPO_PRIVATE_KEY", testPrivateKey);
+  vi.stubEnv("TEMPO_WALLET_NETWORK", "mainnet");
+  vi.stubEnv("TEMPO_MAX_SPEND", "");
+  vi.stubEnv("TEMPO_RPC_URL", undefined);
+  credentialOptions.length = 0;
+  vi.mocked(readGracePeriod).mockResolvedValue(900);
+  vi.mocked(readOnChainChannel).mockResolvedValue({
+    authorizedSigner: payer,
+    closeRequestedAt: 0n,
+    deposit: 10_000_000n,
+    payee,
+    payer,
+    settled: 0n,
+    token: usdcToken,
+  });
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    ),
+  );
+});
+
+function descriptorFor(salt: string) {
+  return JSON.stringify({
+    authorizedSigner: payer,
+    expiringNonceHash: `0x${"a".repeat(64)}`,
+    operator: "0x0000000000000000000000000000000000000000",
+    payee,
+    payer,
+    salt,
+    token: usdcToken,
+  });
+}
+
+async function seedChannels(origin: string) {
+  const base = {
+    accepted_cumulative: 1_000_000n,
+    authorized_signer: payer,
+    chain_id: 4217,
+    challenge_echo: "{}",
+    close_requested_at: 0,
+    created_at: 1,
+    cumulative_amount: 1_000_000n,
+    deposit: 10_000_000n,
+    escrow_contract: TempoChannel.address.toLowerCase(),
+    grace_ready_at: 0,
+    network: "tempo",
+    origin,
+    payee,
+    payer,
+    request_url: `${origin}/paid`,
+    server_spent: 1_000_000n,
+    session_protocol: "v2",
+    state: "active",
+    token: usdcToken,
+  };
+  await upsertSessionRecord({
+    ...base,
+    channel_id: secondaryChannelId,
+    descriptor_json: descriptorFor(`0x${"2".repeat(64)}`),
+    last_used_at: 10,
+    salt: `0x${"2".repeat(64)}`,
+  });
+  await upsertSessionRecord({
+    ...base,
+    channel_id: primaryChannelId,
+    descriptor_json: descriptorFor(`0x${"1".repeat(64)}`),
+    last_used_at: 20,
+    salt: `0x${"1".repeat(64)}`,
+  });
+}
+
+async function startServer(paidResponse: {
+  status: number;
+  headers?: Record<string, string>;
+  body: string;
+}) {
+  const paidHeaders: string[] = [];
+  let totalRequests = 0;
+  const offer = Challenge.serialize(
+    Challenge.from({
+      id: "session-invalidation",
+      realm: "local",
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000000",
+        currency: usdcToken,
+        recipient: payee,
+        methodDetails: { chainId: 4217, sessionProtocol: "v2" },
+      },
+    }),
+  );
+  const server = createServer((req, res) => {
+    totalRequests += 1;
+    if (!req.headers.authorization) {
+      res.writeHead(402, { "www-authenticate": offer });
+      res.end("Payment Required");
+      return;
+    }
+    paidHeaders.push(req.headers.authorization);
+    res.writeHead(paidResponse.status, paidResponse.headers);
+    res.end(paidResponse.body);
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No server address");
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    paidHeaders,
+    totalRequests: () => totalRequests,
+  };
+}
+
+function run(url: string) {
+  return runRequest([url], {
+    stdout: { write: () => true } as unknown as NodeJS.WriteStream,
+    stderr: { write: () => true } as unknown as NodeJS.WriteStream,
+  });
+}
+
+it.each([
+  {
+    name: "HTTP 404 with Payment WWW-Authenticate header",
+    status: 404,
+    headers: { "www-authenticate": "Payment method=tempo" },
+    body: "not found",
+  },
+  {
+    name: "HTTP 410 with channel closed body",
+    status: 410,
+    headers: { "content-type": "text/plain" },
+    body: "session channel closed",
+  },
+])(
+  "preserves local records and does not re-pay on $name when the channel is still open on-chain",
+  async ({ status, headers, body }) => {
+    const server = await startServer({ status, headers, body });
+    await seedChannels(server.origin);
+    vi.mocked(getOnChainChannel).mockResolvedValue({
+      closeRequestedAt: 0n,
+      deposit: 10_000_000n,
+      finalized: false,
+      settled: 0n,
+      token: usdcToken as `0x${string}`,
+    });
+
+    await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+      code: "E_PAYMENT_OUTCOME_UNKNOWN",
+      exitCode: 4,
+      retryable: false,
+      message: expect.stringContaining("not confirmed closed on-chain"),
+    });
+
+    expect(getOnChainChannel).toHaveBeenCalledTimes(1);
+    expect(getOnChainChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId: primaryChannelId }),
+    );
+    expect(credentialOptions).toEqual([
+      expect.objectContaining({
+        action: "voucher",
+        channelId: primaryChannelId,
+        cumulativeAmountRaw: "2000000",
+      }),
+    ]);
+    expect(server.paidHeaders).toHaveLength(1);
+    expect(server.totalRequests()).toBe(2);
+
+    const records = await readSessionRecordsByOrigin(server.origin);
+    expect(records).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          channel_id: primaryChannelId,
+          cumulative_amount: 2_000_000n,
+          descriptor_json: descriptorFor(`0x${"1".repeat(64)}`),
+          state: "active",
+        }),
+        expect.objectContaining({
+          channel_id: secondaryChannelId,
+          cumulative_amount: 1_000_000n,
+          descriptor_json: descriptorFor(`0x${"2".repeat(64)}`),
+          state: "active",
+        }),
+      ]),
+    );
+    expect(records).toHaveLength(2);
+  },
+);
+
+it("marks the channel closing without deleting it or re-paying when closeRequestedAt is set on-chain", async () => {
+  const server = await startServer({
+    status: 410,
+    body: "session channel expired",
+  });
+  await seedChannels(server.origin);
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 5_000n,
+    deposit: 10_000_000n,
+    finalized: false,
+    settled: 1_000_000n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+  });
+
+  expect(credentialOptions).toHaveLength(1);
+  expect(server.paidHeaders).toHaveLength(1);
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary).toMatchObject({
+    channel_id: primaryChannelId,
+    close_requested_at: 5_000,
+    descriptor_json: descriptorFor(`0x${"1".repeat(64)}`),
+    grace_ready_at: 5_900,
+    state: "closing",
+  });
+});
+
+it.each(["rpc error", "null"] as const)(
+  "preserves the local record without re-paying when on-chain verification returns %s",
+  async (mode) => {
+    const server = await startServer({
+      status: 404,
+      body: "session channel not found",
+    });
+    await seedChannels(server.origin);
+    if (mode === "rpc error")
+      vi.mocked(getOnChainChannel).mockRejectedValue(new Error("RPC unavailable"));
+    else vi.mocked(getOnChainChannel).mockResolvedValue(null);
+
+    await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+      code: "E_PAYMENT_OUTCOME_UNKNOWN",
+      exitCode: 4,
+    });
+
+    expect(credentialOptions).toHaveLength(1);
+    expect(server.paidHeaders).toHaveLength(1);
+    const records = await readSessionRecordsByOrigin(server.origin);
+    expect(records.map((record) => record.channel_id).sort()).toEqual([
+      primaryChannelId,
+      secondaryChannelId,
+    ]);
+    expect(records.find((record) => record.channel_id === primaryChannelId)?.descriptor_json).toBe(
+      descriptorFor(`0x${"1".repeat(64)}`),
+    );
+  },
+);
+
+it("removes only the finalized local record and still does not auto-repay when confirmed closed on-chain", async () => {
+  const server = await startServer({
+    status: 410,
+    headers: { "www-authenticate": "Payment method=tempo" },
+    body: "channel closed",
+  });
+  await seedChannels(server.origin);
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 0n,
+    deposit: 0n,
+    finalized: true,
+    settled: 2_000_000n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    retryable: false,
+    message: expect.stringContaining("closed on-chain, so its local record was removed"),
+  });
+
+  expect(getOnChainChannel).toHaveBeenCalledTimes(1);
+  expect(credentialOptions).toHaveLength(1);
+  expect(server.paidHeaders).toHaveLength(1);
+  expect(server.totalRequests()).toBe(2);
+
+  const records = await readSessionRecordsByOrigin(server.origin);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    channel_id: secondaryChannelId,
+    state: "active",
+  });
+});
+
+it("keeps the record and surfaces E_HTTP for an ordinary upstream 404 without checking invalidation", async () => {
+  const server = await startServer({
+    status: 404,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ error: { message: "model not found" } }),
+  });
+  await seedChannels(server.origin);
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_HTTP",
+  });
+
+  expect(getOnChainChannel).not.toHaveBeenCalled();
+  expect(credentialOptions).toHaveLength(1);
+  expect(await readSessionRecordsByOrigin(server.origin)).toHaveLength(2);
+});
