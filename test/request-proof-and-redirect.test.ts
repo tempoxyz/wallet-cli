@@ -7,7 +7,7 @@ import { Proof, machineTokenDeployments } from "mppx/tempo";
 import { MockAgent } from "undici";
 import { verifyTypedData, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { transferMach } from "../src/commands/transfer/mach.js";
 import { parseRequestArgs } from "../src/request/args.js";
@@ -26,6 +26,53 @@ import { cliBundle } from "./cli-bundle.js";
 import { testPrivateKey2, usdc } from "./helpers.js";
 
 const exec = promisify(execFile);
+
+let rpcServer: ReturnType<typeof createServer> | undefined;
+
+beforeAll(async () => {
+  const zeroWord = `0x${"0".repeat(64)}`;
+  const answer = (payload: { id?: unknown; method?: string; params?: unknown[] }) => {
+    if (payload.method === "eth_chainId") {
+      return { jsonrpc: "2.0", id: payload.id, result: "0x1079" };
+    }
+    const call = payload.params?.[0] as { data?: string } | undefined;
+    if (payload.method === "eth_call" && call?.data?.startsWith("0x70a08231")) {
+      return { jsonrpc: "2.0", id: payload.id, result: zeroWord };
+    }
+    return {
+      jsonrpc: "2.0",
+      id: payload.id,
+      error: { code: -32601, message: "Unsupported test RPC method" },
+    };
+  };
+  rpcServer = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      const parsed = JSON.parse(body || "{}") as
+        | { id?: unknown; method?: string; params?: unknown[] }
+        | Array<{ id?: unknown; method?: string; params?: unknown[] }>;
+      res.end(JSON.stringify(Array.isArray(parsed) ? parsed.map(answer) : answer(parsed)));
+    });
+  });
+  await new Promise<void>((resolve) => rpcServer!.listen(0, "127.0.0.1", resolve));
+  const address = rpcServer.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP test RPC address");
+  vi.stubEnv("TEMPO_RPC_URL", `http://127.0.0.1:${address.port}`);
+});
+
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  if (!rpcServer) return;
+  await new Promise<void>((resolve) => {
+    rpcServer!.closeAllConnections();
+    rpcServer!.close(() => resolve());
+  });
+  rpcServer = undefined;
+});
 
 const servers: ReturnType<typeof createServer>[] = [];
 afterEach(async () => {
