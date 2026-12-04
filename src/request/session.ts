@@ -1,22 +1,25 @@
 import { Errors } from "incur";
 import { Challenge, Credential, PaymentRequest } from "mppx";
 import { Mppx, session as tempoSession } from "mppx/client";
-import { parseUnits, zeroAddress, type Address } from "viem";
+import { Session as TempoSession } from "mppx/tempo";
+import { parseUnits, zeroAddress, type Address, type Hex } from "viem";
 import { Actions, Channel as TempoChannel } from "viem/tempo";
 
-import { readGracePeriod, readOnChainChannel } from "../payment/channel.js";
+import { getOnChainChannel, readGracePeriod, readOnChainChannel } from "../payment/channel.js";
 import { paymentReceipt, receiptTxHash } from "../payment/receipt.js";
 import { requireSessionDescriptor } from "../payment/session-descriptor.js";
 import {
   deleteSessionRecord,
   findReusableSessions,
   markSessionClosing,
+  markSessionInvalidated,
   type PersistedSessionRecord,
   preserveSessionCumulative,
   upsertSessionRecord,
 } from "../payment/session-store.js";
-import { paymentError } from "../shared/errors.js";
+import { paymentError, paymentOutcomeUnknownError } from "../shared/errors.js";
 import { createTempoPublicClient, networkName } from "../shared/network.js";
+import { continuationCommand } from "../shared/next.js";
 import { getRecord, nowSeconds, sanitizeText, stringValue } from "../shared/utils.js";
 import {
   isMachSession,
@@ -148,7 +151,6 @@ export async function paySessionAndRetryRequest(
   request: FetchPlan,
   options: RequestOptions,
   challenge: Challenge.Challenge,
-  skipChannelId?: string | undefined,
 ) {
   try {
     const details = sessionDetails(challenge, request.url, options);
@@ -157,7 +159,6 @@ export async function paySessionAndRetryRequest(
       details,
       identity,
       options,
-      { skipChannelId },
     );
     const challengeResponse = tempoPaymentChallengeResponse(paymentRequiredResponse);
     const payment = Mppx.create({
@@ -205,6 +206,13 @@ export async function paySessionAndRetryRequest(
     const paidInit = payment.transport.setCredential(cloneRequestInit(request.init), credential, {
       challenge,
     });
+    const expectedReceipt = reusable
+      ? {
+          challengeId: challenge.id,
+          channelId: reusable.channel_id,
+          signedCumulative,
+        }
+      : undefined;
     const response = await fetchPaidRequest(
       { init: paidInit, url: request.url },
       options,
@@ -216,6 +224,19 @@ export async function paySessionAndRetryRequest(
         credential,
         details,
         identity,
+        onRetryResponse: (retriedResponse) =>
+          reconcileSessionInvalidation({
+            expectedReceipt,
+            requestOptions: options,
+            response: retriedResponse,
+            reusable,
+          }),
+        onTopUpResponse: (topUpResponse) =>
+          reconcileSessionInvalidation({
+            requestOptions: options,
+            response: topUpResponse,
+            reusable,
+          }),
         options,
         payment,
         paymentRequiredResponse,
@@ -226,20 +247,13 @@ export async function paySessionAndRetryRequest(
       });
       if (recovered) return recovered;
     }
-    if (reusable && (await isSessionInvalidationResponse(response))) {
-      try {
-        await deleteSessionRecord(reusable.channel_id);
-      } catch {
-        paidResponseFailures.add(response);
-        return response;
-      }
-      return paySessionAndRetryRequest(
-        paymentRequiredResponse,
-        request,
-        options,
-        challenge,
-        reusable.channel_id,
-      );
+    if (reusable) {
+      await reconcileSessionInvalidation({
+        expectedReceipt,
+        requestOptions: options,
+        response,
+        reusable,
+      });
     }
     try {
       await persistSessionReceipt(response, record.channel_id, signedCumulative);
@@ -270,13 +284,64 @@ export async function paySessionAndRetryRequest(
   }
 }
 
+async function reconcileSessionInvalidation(options: {
+  expectedReceipt?: SessionReceiptExpectation | undefined;
+  requestOptions: RequestOptions;
+  response: Response;
+  reusable: PersistedSessionRecord;
+}) {
+  if (!(await isSessionInvalidationResponse(options.response, options.expectedReceipt))) return;
+
+  const network = requestNetwork(options.requestOptions);
+  const onChain = await getOnChainChannel({
+    channelId: options.reusable.channel_id as Hex,
+    escrowContract: options.reusable.escrow_contract as Address,
+    network,
+  }).catch(() => undefined);
+  const listCommand = continuationCommand(["wallet", "sessions", "list"], network);
+  if (onChain?.finalized) {
+    const removed = await deleteSessionRecord(options.reusable.channel_id)
+      .then(() => true)
+      .catch(() => false);
+    throw paymentOutcomeUnknownError(
+      `Server returned HTTP ${options.response.status} for session channel ${options.reusable.channel_id} after the voucher was sent. The channel is closed on-chain${removed ? ", so its local record was removed" : ", but its local record could not be removed"}; check '${listCommand}' before retrying.`,
+    );
+  }
+  const invalidated = await markSessionInvalidated(options.reusable.channel_id)
+    .then(() => true)
+    .catch(() => false);
+  let markedClosing = false;
+  if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
+    const gracePeriod = await readGracePeriod({
+      escrowContract: options.reusable.escrow_contract as Address,
+      network,
+    }).catch(() => undefined);
+    if (gracePeriod !== undefined) {
+      const closeRequestedAt = Number(onChain.closeRequestedAt);
+      markedClosing = await markSessionClosing(
+        options.reusable.channel_id,
+        closeRequestedAt,
+        closeRequestedAt + gracePeriod,
+      )
+        .then(() => true)
+        .catch(() => false);
+    }
+  }
+  const closeCommand = continuationCommand(
+    ["wallet", "sessions", "close", options.reusable.channel_id],
+    network,
+  );
+  const nonReusable = invalidated || markedClosing;
+  throw paymentOutcomeUnknownError(
+    `Server returned HTTP ${options.response.status} for session channel ${options.reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept${nonReusable ? " and marked non-reusable" : ", but could not be marked non-reusable"}. Run '${closeCommand}' to close and withdraw it, or check '${listCommand}' before retrying.`,
+  );
+}
+
 type SessionPayer = Pick<PaymentIdentity, "address" | "signerAddress">;
 
 type SessionPlanOptions = {
   /** Decide as a payment does, but keep stale records for the payment to delete and bound RPC reads. */
   dryRun?: boolean | undefined;
-  /** A channel the server just invalidated. */
-  skipChannelId?: string | undefined;
 };
 
 /**
@@ -328,8 +393,6 @@ async function reusableSessionRecord(
     token: details.token,
   });
   for (const record of records) {
-    if (plan.skipChannelId && record.channel_id.toLowerCase() === plan.skipChannelId.toLowerCase())
-      continue;
     // A v2 record without its descriptor can never sign a voucher; try the next one.
     if (
       record.escrow_contract.toLowerCase() === TempoChannel.address.toLowerCase() &&
@@ -374,8 +437,48 @@ async function reusableSessionRecord(
   return undefined;
 }
 
-export async function isSessionInvalidationResponse(response: Response) {
+export type SessionReceiptExpectation = {
+  challengeId: string;
+  channelId: string;
+  signedCumulative: bigint;
+};
+
+function acknowledgesSessionVoucher(
+  response: Response,
+  expected: SessionReceiptExpectation | undefined,
+) {
+  if (!expected) return false;
+  const header = response.headers.get("payment-receipt")?.trim();
+  if (!header) return false;
+  try {
+    const receipt = TempoSession.Precompile.Receipt.deserializeSessionReceipt(header);
+    if (
+      receipt.method !== "tempo" ||
+      receipt.intent !== "session" ||
+      receipt.status !== "success"
+    ) {
+      return false;
+    }
+    if (receipt.channelId.toLowerCase() !== expected.channelId.toLowerCase()) return false;
+    if (receipt.challengeId !== expected.challengeId) return false;
+    const acceptedCumulative = BigInt(receipt.acceptedCumulative);
+    const serverSpent = BigInt(receipt.spent);
+    return (
+      serverSpent >= 0n &&
+      serverSpent <= acceptedCumulative &&
+      acceptedCumulative === expected.signedCumulative
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function isSessionInvalidationResponse(
+  response: Response,
+  expectedReceipt?: SessionReceiptExpectation,
+) {
   if (response.status !== 404 && response.status !== 410) return false;
+  if (acknowledgesSessionVoucher(response, expectedReceipt)) return false;
 
   const authenticate = response.headers.get("www-authenticate")?.toLowerCase() ?? "";
   if (authenticate.includes("mpp") || authenticate.includes("payment")) return true;
