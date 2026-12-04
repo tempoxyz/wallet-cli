@@ -126,7 +126,7 @@ describe("request redirects", () => {
     },
   );
 
-  it("preserves Range on cross-origin 302 GET redirects", async () => {
+  it("preserves Range and If-Range on cross-origin 302 GET redirects", async () => {
     let seenOther: RecordedRequest | undefined;
     const other = await startServer(async (req, res) => {
       seenOther = await recordRequest(req);
@@ -139,12 +139,23 @@ describe("request redirects", () => {
     });
     const stdout = captureStdout();
 
-    await runRequest(["-L", "-H", "Range: bytes=0-3", "-H", "X-Api-Key: k", origin.url("/dl")], {
-      stdout,
-    });
+    await runRequest(
+      [
+        "-L",
+        "-H",
+        "Range: bytes=0-3",
+        "-H",
+        'If-Range: "etag-v1"',
+        "-H",
+        "X-Api-Key: k",
+        origin.url("/dl"),
+      ],
+      { stdout },
+    );
 
     expect(stdout.text()).toBe("part");
     expect(seenOther?.headers.range).toBe("bytes=0-3");
+    expect(seenOther?.headers["if-range"]).toBe('"etag-v1"');
     expect(seenOther?.headers["x-api-key"]).toBeUndefined();
   });
 

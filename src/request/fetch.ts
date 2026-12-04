@@ -171,12 +171,7 @@ export async function fetchWithRedirects(
     await response.body?.cancel().catch(() => undefined);
     if (redirects >= limit) throw networkError(`Too many redirects: exceeded ${limit}`);
 
-    let nextUrl: URL;
-    try {
-      nextUrl = new URL(location, current.url);
-    } catch {
-      throw networkError("Invalid redirect Location header");
-    }
+    const nextUrl = new URL(location, current.url);
     if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:")
       throw networkError(
         `Refusing to follow redirect to unsupported URL scheme: ${nextUrl.protocol.replace(":", "")}`,
@@ -196,6 +191,7 @@ const crossOriginSafeHeaders = new Set([
   "accept-encoding",
   "accept-language",
   "accept-payment",
+  "if-range",
   "range",
   "user-agent",
 ]);
