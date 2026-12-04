@@ -102,6 +102,8 @@ describe("request redirects", () => {
           "Accept: application/json",
           "-H",
           "Accept-Language: en-US",
+          "-H",
+          "Range: bytes=0-3",
           origin.url("/redirect"),
         ],
         { stdout },
@@ -119,9 +121,89 @@ describe("request redirects", () => {
       expect(seenOther?.headers.accept).toBe("application/json");
       expect(seenOther?.headers["accept-language"]).toBe("en-US");
       expect(seenOther?.headers["accept-payment"]).toBe("tempo/charge");
+      expect(seenOther?.headers.range).toBe("bytes=0-3");
       expect(seenOther?.headers["user-agent"]).toBe("custom-agent/1.0");
     },
   );
+
+  it("preserves Range on cross-origin 302 GET redirects", async () => {
+    let seenOther: RecordedRequest | undefined;
+    const other = await startServer(async (req, res) => {
+      seenOther = await recordRequest(req);
+      res.writeHead(206, { "content-range": "bytes 0-3/10" });
+      res.end("part");
+    });
+    const origin = await startServer((_req, res) => {
+      res.writeHead(302, { location: other.url("/object") });
+      res.end();
+    });
+    const stdout = captureStdout();
+
+    await runRequest(["-L", "-H", "Range: bytes=0-3", "-H", "X-Api-Key: k", origin.url("/dl")], {
+      stdout,
+    });
+
+    expect(stdout.text()).toBe("part");
+    expect(seenOther?.headers.range).toBe("bytes=0-3");
+    expect(seenOther?.headers["x-api-key"]).toBeUndefined();
+  });
+
+  it.each([
+    { status: 307, method: "DELETE" },
+    { status: 308, method: "DELETE" },
+    { status: 307, method: "PUT" },
+    { status: 308, method: "PATCH" },
+  ])(
+    "refuses cross-origin $status redirects for bodyless $method requests without contacting the target origin",
+    async ({ status, method }) => {
+      let otherHits = 0;
+      const other = await startServer((_req, res) => {
+        otherHits += 1;
+        res.end("other");
+      });
+      const origin = await startServer((_req, res) => {
+        res.writeHead(status, { location: other.url("/resource") });
+        res.end();
+      });
+
+      await expect(
+        runRequest(["-L", "-X", method, "-H", 'If-Match: "v1"', origin.url("/resource")], {
+          stdout: captureStdout(),
+        }),
+      ).rejects.toMatchObject({
+        code: "E_NETWORK",
+        exitCode: 3,
+        retryable: false,
+        message: expect.stringContaining(
+          `Refusing to forward ${method} request across origins on HTTP ${status} redirect to ${other.origin}`,
+        ),
+      });
+
+      expect(otherHits).toBe(0);
+    },
+  );
+
+  it("preserves method and precondition headers on same-origin 307 DELETE redirects", async () => {
+    let seenTarget: RecordedRequest | undefined;
+    const origin = await startServer(async (req, res) => {
+      if (req.url === "/old") {
+        res.writeHead(307, { location: "/new" });
+        res.end();
+        return;
+      }
+      seenTarget = await recordRequest(req);
+      res.end("deleted");
+    });
+    const stdout = captureStdout();
+
+    await runRequest(["-L", "-X", "DELETE", "-H", 'If-Match: "v1"', origin.url("/old")], {
+      stdout,
+    });
+
+    expect(stdout.text()).toBe("deleted");
+    expect(seenTarget?.method).toBe("DELETE");
+    expect(seenTarget?.headers["if-match"]).toBe('"v1"');
+  });
 
   it.each([
     { status: 307, mode: "file" as const },

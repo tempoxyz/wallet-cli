@@ -171,7 +171,12 @@ export async function fetchWithRedirects(
     await response.body?.cancel().catch(() => undefined);
     if (redirects >= limit) throw networkError(`Too many redirects: exceeded ${limit}`);
 
-    const nextUrl = new URL(location, current.url);
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, current.url);
+    } catch {
+      throw networkError("Invalid redirect Location header");
+    }
     if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:")
       throw networkError(
         `Refusing to follow redirect to unsupported URL scheme: ${nextUrl.protocol.replace(":", "")}`,
@@ -191,6 +196,7 @@ const crossOriginSafeHeaders = new Set([
   "accept-encoding",
   "accept-language",
   "accept-payment",
+  "range",
   "user-agent",
 ]);
 
@@ -214,10 +220,16 @@ function redirectRequest(request: FetchPlan, status: number, location: string): 
     }
   }
 
+  const nextMethod = init.method?.toUpperCase() ?? "GET";
+
   if (crossOrigin) {
     if (init.body !== undefined && init.body !== null)
       throw networkError(
         `Refusing to forward request body across origins on HTTP ${status} redirect to ${nextUrl.origin}`,
+      );
+    if (!replaySafeMethods.has(nextMethod))
+      throw networkError(
+        `Refusing to forward ${nextMethod} request across origins on HTTP ${status} redirect to ${nextUrl.origin}`,
       );
     const headersToDelete: string[] = [];
     for (const name of headers.keys()) {
