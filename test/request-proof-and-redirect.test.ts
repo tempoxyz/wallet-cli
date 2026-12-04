@@ -262,6 +262,28 @@ describe("zero-amount Tempo proof realm ownership", () => {
     expect((printableCaught as Error).message).toContain(
       "pass --trust-proof-realm target.example to allow it for this request",
     );
+
+    // Non-ASCII quotes, whitespace, shell punctuation, and leading dashes omit the bare snippet.
+    for (const realm of [
+      "demo’; Write-Output MARKER; #",
+      "realm with spaces",
+      "--leading-dash",
+      "@splat.example",
+    ]) {
+      let unsafeCaught: unknown;
+      try {
+        validateProofRealm(proofChallenge(realm), "https://other.example/resource", {});
+      } catch (error) {
+        unsafeCaught = error;
+      }
+      expect(unsafeCaught).toMatchObject({ code: "E_PAYMENT" });
+      const message = (unsafeCaught as Error).message;
+      expect(message).toContain(
+        "pass --trust-proof-realm with the exact realm to allow it for this request",
+      );
+      expect(message).not.toContain(`--trust-proof-realm ${realm}`);
+      expect(message).not.toContain("--trust-proof-realm '");
+    }
   });
 
   it("keeps the Tempo proof refusal instead of falling over to an EVM offer", async () => {
@@ -434,6 +456,63 @@ describe("zero-amount Tempo proof realm ownership", () => {
     expect(Credential.deserialize(receivedCredential!).challenge.id).toBe("trusted-proof");
   });
 
+  it("does not promote an expired trusted proof over a foreign-realm proof when paired with EVM", async () => {
+    const foreign = proofChallenge("other.example", { id: "foreign-proof" });
+    const expiredOwned = Challenge.from({
+      id: "expired-owned-proof",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "charge",
+      expires: "2020-01-01T00:00:00.000Z",
+      request: {
+        amount: "0",
+        currency: usdc,
+        methodDetails: { chainId: 4217 },
+      },
+    });
+    const validOwned = proofChallenge("api.example.com", { id: "valid-owned-proof" });
+    const evmChallenge = Challenge.from({
+      id: "evm-charge",
+      realm: "api.example.com",
+      method: "evm",
+      intent: "charge",
+      request: {
+        amount: "100000",
+        currency: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        recipient: "0x00000000000000000000000000000000000000a1",
+        methodDetails: { chainId: 8453 },
+      },
+    });
+    const url = "https://api.example.com/resource";
+    const options = parseRequestArgs(["--funding", "auto", url]);
+
+    // [foreign proof, expired owned proof, EVM] keeps Tempo selected so the realm refusal fires.
+    const expiredHeader = [foreign, expiredOwned, evmChallenge].map(Challenge.serialize).join(", ");
+    const expiredResponse = new Response("Payment Required", {
+      status: 402,
+      headers: { "www-authenticate": expiredHeader },
+    });
+    expect(preparePaymentChallenge(expiredResponse, options, url).challenge.id).toBe(
+      "foreign-proof",
+    );
+    expect(await selectPayment(expiredResponse, options, url)).toEqual({ kind: "tempo" });
+
+    // [foreign proof, expired owned proof, valid owned proof] skips expired and selects valid.
+    const withValid = preparePaymentChallenge(
+      new Response("Payment Required", {
+        status: 402,
+        headers: {
+          "www-authenticate": [foreign, expiredOwned, validOwned]
+            .map(Challenge.serialize)
+            .join(", "),
+        },
+      }),
+      options,
+      url,
+    );
+    expect(withValid.challenge.id).toBe("valid-owned-proof");
+  });
+
   it("rejects zero-amount proof challenges in MACH transfer", async () => {
     const machProof = Challenge.from({
       id: "mach-proof",
@@ -513,22 +592,53 @@ describe("zero-amount Tempo proof realm ownership", () => {
     const paidCharge = paidChargeChallenge("api.example.com", "15000");
     const options = parseRequestArgs(["https://api.example.com/v1"]);
 
-    // Untrusted and non-canonical zero proofs are skipped in favor of a payable paid charge.
-    const fallbackHeader = [session, untrustedProof, nonCanonicalProof, paidCharge]
-      .map(Challenge.serialize)
-      .join(", ");
+    // When a foreign-realm zero proof precedes a paid charge with no trusted proof, a
+    // `--payment-intent charge` retry would select and refuse the foreign proof, so omit advice.
+    const blockedHeader = [session, untrustedProof, paidCharge].map(Challenge.serialize).join(", ");
     expect(
-      chargeChallengeFromHeader(fallbackHeader, session, options, "https://api.example.com/v1")?.id,
-    ).toBe("paid-charge");
+      chargeChallengeFromHeader(blockedHeader, session, options, "https://api.example.com/v1"),
+    ).toBeUndefined();
     expect(
       chargeFallbackError(
-        fallbackHeader,
+        blockedHeader,
         session,
         options,
         new Error("session failed"),
         "https://api.example.com/v1",
-      )?.message,
-    ).toContain("--max-spend 0.015 --payment-intent charge");
+      ),
+    ).toBeUndefined();
+
+    // When a payable paid charge precedes a foreign proof (or follows only a non-canonical "00"
+    // offer), `--payment-intent charge` selects the paid charge and fallback advice names it.
+    for (const offers of [
+      [session, paidCharge, untrustedProof],
+      [session, nonCanonicalProof, paidCharge],
+      [session, paidCharge, trustedProof],
+    ]) {
+      const fallbackHeader = offers.map(Challenge.serialize).join(", ");
+      expect(
+        chargeChallengeFromHeader(fallbackHeader, session, options, "https://api.example.com/v1")
+          ?.id,
+      ).toBe("paid-charge");
+      expect(
+        chargeFallbackError(
+          fallbackHeader,
+          session,
+          options,
+          new Error("session failed"),
+          "https://api.example.com/v1",
+        )?.message,
+      ).toContain("--max-spend 0.015 --payment-intent charge");
+    }
+
+    // When a foreign proof precedes a paid charge and a later owned proof exists, retry promotes
+    // the owned proof, so fallback advice selects the owned proof.
+    const promotedHeader = [session, untrustedProof, paidCharge, trustedProof]
+      .map(Challenge.serialize)
+      .join(", ");
+    expect(
+      chargeChallengeFromHeader(promotedHeader, session, options, "https://api.example.com/v1")?.id,
+    ).toBe("trusted-proof");
 
     // When only an untrusted zero proof is present, no charge fallback is recommended.
     const untrustedOnly = [session, untrustedProof].map(Challenge.serialize).join(", ");
