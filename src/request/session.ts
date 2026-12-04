@@ -206,6 +206,13 @@ export async function paySessionAndRetryRequest(
     const paidInit = payment.transport.setCredential(cloneRequestInit(request.init), credential, {
       challenge,
     });
+    const expectedReceipt = reusable
+      ? {
+          challengeId: challenge.id,
+          channelId: reusable.channel_id,
+          signedCumulative,
+        }
+      : undefined;
     const response = await fetchPaidRequest(
       { init: paidInit, url: request.url },
       options,
@@ -217,6 +224,19 @@ export async function paySessionAndRetryRequest(
         credential,
         details,
         identity,
+        onRetryResponse: (retriedResponse) =>
+          reconcileSessionInvalidation({
+            expectedReceipt,
+            requestOptions: options,
+            response: retriedResponse,
+            reusable,
+          }),
+        onTopUpResponse: (topUpResponse) =>
+          reconcileSessionInvalidation({
+            requestOptions: options,
+            response: topUpResponse,
+            reusable,
+          }),
         options,
         payment,
         paymentRequiredResponse,
@@ -227,57 +247,13 @@ export async function paySessionAndRetryRequest(
       });
       if (recovered) return recovered;
     }
-    if (
-      reusable &&
-      (await isSessionInvalidationResponse(response, {
-        challengeId: challenge.id,
-        channelId: reusable.channel_id,
-        signedCumulative,
-      }))
-    ) {
-      const network = requestNetwork(options);
-      const onChain = await getOnChainChannel({
-        channelId: reusable.channel_id as Hex,
-        escrowContract: reusable.escrow_contract as Address,
-        network,
-      }).catch(() => undefined);
-      const listCommand = continuationCommand(["wallet", "sessions", "list"], network);
-      if (onChain?.finalized) {
-        const removed = await deleteSessionRecord(reusable.channel_id)
-          .then(() => true)
-          .catch(() => false);
-        throw paymentOutcomeUnknownError(
-          `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent. The channel is closed on-chain${removed ? ", so its local record was removed" : ", but its local record could not be removed"}; check '${listCommand}' before retrying.`,
-        );
-      }
-      const invalidated = await markSessionInvalidated(reusable.channel_id)
-        .then(() => true)
-        .catch(() => false);
-      let markedClosing = false;
-      if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
-        const gracePeriod = await readGracePeriod({
-          escrowContract: reusable.escrow_contract as Address,
-          network,
-        }).catch(() => undefined);
-        if (gracePeriod !== undefined) {
-          const closeRequestedAt = Number(onChain.closeRequestedAt);
-          markedClosing = await markSessionClosing(
-            reusable.channel_id,
-            closeRequestedAt,
-            closeRequestedAt + gracePeriod,
-          )
-            .then(() => true)
-            .catch(() => false);
-        }
-      }
-      const closeCommand = continuationCommand(
-        ["wallet", "sessions", "close", reusable.channel_id],
-        network,
-      );
-      const nonReusable = invalidated || markedClosing;
-      throw paymentOutcomeUnknownError(
-        `Server returned HTTP ${response.status} for session channel ${reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept${nonReusable ? " and marked non-reusable" : ", but could not be marked non-reusable"}. Run '${closeCommand}' to close and withdraw it, or check '${listCommand}' before retrying.`,
-      );
+    if (reusable) {
+      await reconcileSessionInvalidation({
+        expectedReceipt,
+        requestOptions: options,
+        response,
+        reusable,
+      });
     }
     try {
       await persistSessionReceipt(response, record.channel_id, signedCumulative);
@@ -306,6 +282,59 @@ export async function paySessionAndRetryRequest(
     if (error instanceof Errors.IncurError) throw error;
     throw paymentError(sanitizeText(error instanceof Error ? error.message : String(error)));
   }
+}
+
+async function reconcileSessionInvalidation(options: {
+  expectedReceipt?: SessionReceiptExpectation | undefined;
+  requestOptions: RequestOptions;
+  response: Response;
+  reusable: PersistedSessionRecord;
+}) {
+  if (!(await isSessionInvalidationResponse(options.response, options.expectedReceipt))) return;
+
+  const network = requestNetwork(options.requestOptions);
+  const onChain = await getOnChainChannel({
+    channelId: options.reusable.channel_id as Hex,
+    escrowContract: options.reusable.escrow_contract as Address,
+    network,
+  }).catch(() => undefined);
+  const listCommand = continuationCommand(["wallet", "sessions", "list"], network);
+  if (onChain?.finalized) {
+    const removed = await deleteSessionRecord(options.reusable.channel_id)
+      .then(() => true)
+      .catch(() => false);
+    throw paymentOutcomeUnknownError(
+      `Server returned HTTP ${options.response.status} for session channel ${options.reusable.channel_id} after the voucher was sent. The channel is closed on-chain${removed ? ", so its local record was removed" : ", but its local record could not be removed"}; check '${listCommand}' before retrying.`,
+    );
+  }
+  const invalidated = await markSessionInvalidated(options.reusable.channel_id)
+    .then(() => true)
+    .catch(() => false);
+  let markedClosing = false;
+  if (onChain && onChain.closeRequestedAt !== 0n && onChain.deposit > onChain.settled) {
+    const gracePeriod = await readGracePeriod({
+      escrowContract: options.reusable.escrow_contract as Address,
+      network,
+    }).catch(() => undefined);
+    if (gracePeriod !== undefined) {
+      const closeRequestedAt = Number(onChain.closeRequestedAt);
+      markedClosing = await markSessionClosing(
+        options.reusable.channel_id,
+        closeRequestedAt,
+        closeRequestedAt + gracePeriod,
+      )
+        .then(() => true)
+        .catch(() => false);
+    }
+  }
+  const closeCommand = continuationCommand(
+    ["wallet", "sessions", "close", options.reusable.channel_id],
+    network,
+  );
+  const nonReusable = invalidated || markedClosing;
+  throw paymentOutcomeUnknownError(
+    `Server returned HTTP ${options.response.status} for session channel ${options.reusable.channel_id} after the voucher was sent, but the channel is not confirmed closed on-chain; its local record was kept${nonReusable ? " and marked non-reusable" : ", but could not be marked non-reusable"}. Run '${closeCommand}' to close and withdraw it, or check '${listCommand}' before retrying.`,
+  );
 }
 
 type SessionPayer = Pick<PaymentIdentity, "address" | "signerAddress">;

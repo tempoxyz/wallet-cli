@@ -53,6 +53,18 @@ vi.mock("mppx/client", async (importOriginal) => {
   };
 });
 
+vi.mock("viem/actions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("viem/actions")>();
+  return {
+    ...actual,
+    prepareTransactionRequest: async (_client: unknown, parameters: object) => ({
+      ...parameters,
+      gas: 1n,
+    }),
+    signTransaction: async () => "0x76",
+  };
+});
+
 vi.mock("viem/tempo", async (importOriginal) => {
   const actual = await importOriginal<typeof import("viem/tempo")>();
   return {
@@ -131,7 +143,7 @@ function descriptorFor(salt: string) {
   });
 }
 
-async function seedChannels(origin: string) {
+async function seedChannels(origin: string, deposit = 10_000_000n) {
   const base = {
     accepted_cumulative: 1_000_000n,
     authorized_signer: payer,
@@ -140,7 +152,7 @@ async function seedChannels(origin: string) {
     close_requested_at: 0,
     created_at: 1,
     cumulative_amount: 1_000_000n,
-    deposit: 10_000_000n,
+    deposit,
     escrow_contract: TempoChannel.address.toLowerCase(),
     grace_ready_at: 0,
     network: "tempo",
@@ -677,4 +689,251 @@ it("reports when marking a rejected open channel non-reusable fails", async () =
     invalidated_at: 0,
     state: "active",
   });
+});
+
+it("marks an open channel non-reusable when a session top-up returns 410", async () => {
+  const server = await startServer((_authorization, attempt) => {
+    if (attempt === 1) {
+      return {
+        status: 402,
+        headers: { "content-type": "application/problem+json" },
+        body: JSON.stringify({ title: "Insufficient deposit", requiredTopUp: "1000000" }),
+      };
+    }
+    return {
+      status: 410,
+      headers: { "content-type": "text/plain" },
+      body: "session channel expired",
+    };
+  });
+  await seedChannels(server.origin, 5_000_000n);
+  vi.mocked(readOnChainChannel).mockResolvedValue({
+    authorizedSigner: payer,
+    closeRequestedAt: 0n,
+    deposit: 5_000_000n,
+    payee,
+    payer,
+    settled: 0n,
+    token: usdcToken,
+  });
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 0n,
+    deposit: 5_000_000n,
+    finalized: false,
+    settled: 0n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    message: expect.stringContaining(`wallet sessions close ${primaryChannelId}`),
+  });
+
+  expect(server.paidHeaders).toHaveLength(2);
+  expect(getOnChainChannel).toHaveBeenCalledTimes(1);
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary?.descriptor_json).toBe(descriptorFor(`0x${"1".repeat(64)}`));
+  expect(primary?.invalidated_at).toBeGreaterThan(0);
+});
+
+it("removes a finalized channel when a session top-up returns 404", async () => {
+  const server = await startServer((_authorization, attempt) => {
+    if (attempt === 1) {
+      return {
+        status: 402,
+        headers: { "content-type": "application/problem+json" },
+        body: JSON.stringify({ title: "Insufficient deposit", requiredTopUp: "1000000" }),
+      };
+    }
+    return {
+      status: 404,
+      headers: { "content-type": "text/plain" },
+      body: "channel not found",
+    };
+  });
+  await seedChannels(server.origin, 5_000_000n);
+  vi.mocked(readOnChainChannel).mockResolvedValue({
+    authorizedSigner: payer,
+    closeRequestedAt: 0n,
+    deposit: 5_000_000n,
+    payee,
+    payer,
+    settled: 0n,
+    token: usdcToken,
+  });
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 100n,
+    deposit: 0n,
+    finalized: true,
+    settled: 0n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    message: expect.stringContaining("closed on-chain"),
+  });
+
+  expect(server.paidHeaders).toHaveLength(2);
+  const remaining = await readSessionRecordsByOrigin(server.origin);
+  expect(remaining.map((record) => record.channel_id)).toEqual([secondaryChannelId]);
+});
+
+it("marks an open channel non-reusable when a retried voucher after top-up returns 410", async () => {
+  const staleTopUpReceipt = TempoSession.Precompile.Receipt.serializeSessionReceipt(
+    TempoSession.Precompile.Receipt.createSessionReceipt({
+      challengeId: "session-invalidation",
+      channelId: primaryChannelId as Hex,
+      acceptedCumulative: 1_000_000n,
+      spent: 1_000_000n,
+    }),
+  );
+  const server = await startServer((authorization, attempt) => {
+    const credential = Credential.deserialize(authorization);
+    const payload = credential.payload as { channelId?: string };
+    if (payload.channelId === secondaryChannelId) {
+      return {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+        body: "paid via secondary",
+      };
+    }
+    if (attempt === 1) {
+      return {
+        status: 402,
+        headers: { "content-type": "application/problem+json" },
+        body: JSON.stringify({ title: "Insufficient deposit", requiredTopUp: "1000000" }),
+      };
+    }
+    if (attempt === 2) {
+      return {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "payment-receipt": staleTopUpReceipt,
+        },
+        body: "{}",
+      };
+    }
+    return {
+      status: 410,
+      headers: {
+        "content-type": "text/plain",
+        "payment-receipt": staleTopUpReceipt,
+      },
+      body: "session channel expired",
+    };
+  });
+  await seedChannels(server.origin, 5_000_000n);
+  vi.mocked(readOnChainChannel).mockResolvedValue({
+    authorizedSigner: payer,
+    closeRequestedAt: 0n,
+    deposit: 5_000_000n,
+    payee,
+    payer,
+    settled: 0n,
+    token: usdcToken,
+  });
+  vi.mocked(getOnChainChannel).mockResolvedValue({
+    closeRequestedAt: 0n,
+    deposit: 6_000_000n,
+    finalized: false,
+    settled: 0n,
+    token: usdcToken as `0x${string}`,
+  });
+
+  await expect(run(`${server.origin}/paid`)).rejects.toMatchObject({
+    code: "E_PAYMENT_OUTCOME_UNKNOWN",
+    exitCode: 4,
+    message: expect.stringContaining("marked non-reusable"),
+  });
+
+  expect(server.paidHeaders).toHaveLength(3);
+  expect(getOnChainChannel).toHaveBeenCalledTimes(1);
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary?.deposit).toBe(6_000_000n);
+  expect(primary?.descriptor_json).toBe(descriptorFor(`0x${"1".repeat(64)}`));
+  expect(primary?.invalidated_at).toBeGreaterThan(0);
+
+  await expect(run(`${server.origin}/paid`)).resolves.toBeUndefined();
+  expect(credentialOptions.at(-1)).toMatchObject({
+    action: "voucher",
+    channelId: secondaryChannelId,
+    cumulativeAmountRaw: "2000000",
+  });
+});
+
+it("returns an upstream 404 after top-up when a valid matching session receipt is attached", async () => {
+  const receiptHeader = TempoSession.Precompile.Receipt.serializeSessionReceipt(
+    TempoSession.Precompile.Receipt.createSessionReceipt({
+      challengeId: "session-invalidation",
+      channelId: primaryChannelId as Hex,
+      acceptedCumulative: 2_000_000n,
+      spent: 2_000_000n,
+    }),
+  );
+  const server = await startServer((_authorization, attempt) => {
+    if (attempt === 1) {
+      return {
+        status: 402,
+        headers: { "content-type": "application/problem+json" },
+        body: JSON.stringify({ title: "Insufficient deposit", requiredTopUp: "1000000" }),
+      };
+    }
+    if (attempt === 2) {
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      };
+    }
+    return {
+      status: 404,
+      headers: {
+        "content-type": "text/plain",
+        "payment-receipt": receiptHeader,
+      },
+      body: "channel resource not found",
+    };
+  });
+  await seedChannels(server.origin, 5_000_000n);
+  vi.mocked(readOnChainChannel).mockResolvedValue({
+    authorizedSigner: payer,
+    closeRequestedAt: 0n,
+    deposit: 5_000_000n,
+    payee,
+    payer,
+    settled: 0n,
+    token: usdcToken,
+  });
+
+  const chunks: string[] = [];
+  await expect(
+    runRequest([`${server.origin}/paid`], {
+      stdout: {
+        write: (chunk: string | Uint8Array) => {
+          chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+          return true;
+        },
+      } as unknown as NodeJS.WriteStream,
+      stderr: { write: () => true } as unknown as NodeJS.WriteStream,
+    }),
+  ).rejects.toMatchObject({
+    code: "E_HTTP",
+    message: "HTTP 404",
+  });
+  expect(chunks.join("")).toBe("channel resource not found");
+  expect(getOnChainChannel).not.toHaveBeenCalled();
+  const primary = (await readSessionRecordsByOrigin(server.origin)).find(
+    (record) => record.channel_id === primaryChannelId,
+  );
+  expect(primary?.invalidated_at).toBe(0);
+  expect(primary?.accepted_cumulative).toBe(2_000_000n);
+  expect(primary?.deposit).toBe(6_000_000n);
 });
