@@ -159,11 +159,13 @@ export function preparePaymentChallenge(
   );
   // --max-spend prices only the USD tokens the CLI lists, so a charge in another token is refused.
   // Prefer the first one-time charge it can pay: in a listed token, or a zero-amount proof, which
-  // moves nothing. Only when there is none does the first offer, charge or subscription, stand, so
-  // a recurring subscription never wins over a payable one-time charge, and a refusal still names
-  // the token.
+  // moves nothing. When a zero-amount proof is chosen first and its realm is not owned or trusted,
+  // prefer a later canonical zero-amount proof whose realm is trusted rather than refusing or
+  // falling back to a paid charge. Only when there is none does the first offer, charge or
+  // subscription, stand, so a recurring subscription never wins over a payable one-time charge,
+  // and a refusal still names the token.
   const listed = new Set(tempoUsdTokens(expectedChain).map((token) => token.toLowerCase()));
-  const charge =
+  const firstCharge =
     charges.find(
       (offer) =>
         offer.intent === "charge" &&
@@ -171,6 +173,16 @@ export function preparePaymentChallenge(
           (!isZeroAmountProofChallenge(offer) &&
             listed.has(stringValue(offer.request.currency).toLowerCase()))),
     ) ?? charges[0];
+  const charge =
+    firstCharge &&
+    isCanonicalZeroAmountProof(firstCharge) &&
+    !isTrustedProofRealm(firstCharge.realm, requestUrl, options)
+      ? (charges.find(
+          (offer) =>
+            isCanonicalZeroAmountProof(offer) &&
+            isTrustedProofRealm(offer.realm, requestUrl, options),
+        ) ?? firstCharge)
+      : firstCharge;
   // In auto intent, `--mach` asks for a one-time charge, so a MACH session is used only when the
   // server offers no machine-enabled charge.
   const session =

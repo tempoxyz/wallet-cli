@@ -357,6 +357,83 @@ describe("zero-amount Tempo proof realm ownership", () => {
     expect(Credential.deserialize(receivedCredential!).challenge.id).toBe("canonical");
   });
 
+  it("prefers an owned or trusted zero-amount proof over an earlier foreign-realm proof without falling back to paid offers", async () => {
+    const foreign = proofChallenge("other.example", { id: "foreign-proof" });
+    const owned = proofChallenge("api.example.com", { id: "owned-proof" });
+    const paid = paidChargeChallenge("api.example.com", "15000");
+    const url = "https://api.example.com/resource";
+    const options = parseRequestArgs([url]);
+
+    // [foreign proof, owned proof] -> selects owned proof without opt-in.
+    const ownedFirst = preparePaymentChallenge(
+      new Response("Payment Required", {
+        status: 402,
+        headers: { "www-authenticate": [foreign, owned].map(Challenge.serialize).join(", ") },
+      }),
+      options,
+      url,
+    );
+    expect(ownedFirst.challenge.id).toBe("owned-proof");
+    expect(() => validateProofRealm(ownedFirst.challenge, url, options)).not.toThrow();
+
+    // [foreign proof, paid charge, owned proof] -> selects owned proof instead of paying.
+    const ownedOverPaid = preparePaymentChallenge(
+      new Response("Payment Required", {
+        status: 402,
+        headers: {
+          "www-authenticate": [foreign, paid, owned].map(Challenge.serialize).join(", "),
+        },
+      }),
+      options,
+      url,
+    );
+    expect(ownedOverPaid.challenge.id).toBe("owned-proof");
+
+    // [foreign proof, paid charge] -> keeps foreign proof so validateProofRealm refuses instead of paying.
+    const foreignOverPaid = preparePaymentChallenge(
+      new Response("Payment Required", {
+        status: 402,
+        headers: { "www-authenticate": [foreign, paid].map(Challenge.serialize).join(", ") },
+      }),
+      options,
+      url,
+    );
+    expect(foreignOverPaid.challenge.id).toBe("foreign-proof");
+    expect(() => validateProofRealm(foreignOverPaid.challenge, url, options)).toThrow(
+      /--trust-proof-realm/,
+    );
+
+    // End-to-end: [foreign proof A, trusted proof B] signs B when --trust-proof-realm B is passed.
+    const trusted = proofChallenge("trusted.example", { id: "trusted-proof" });
+    const header = [foreign, trusted].map(Challenge.serialize).join(", ");
+    let receivedCredential: string | undefined;
+    const server = await startServer((req, res) => {
+      if (req.headers.authorization?.startsWith("Payment ")) {
+        receivedCredential = req.headers.authorization;
+        res.end("trusted ok");
+        return;
+      }
+      res.writeHead(402, { "www-authenticate": header });
+      res.end("Payment Required");
+    });
+    const io = { stdout: capture(), stderr: capture() };
+    await runRequest(
+      [
+        "--private-key",
+        testPrivateKey2,
+        "--max-spend",
+        "0",
+        "--trust-proof-realm",
+        "trusted.example",
+        server.url(),
+      ],
+      io,
+    );
+    expect(io.stdout.text()).toBe("trusted ok");
+    expect(receivedCredential).toBeDefined();
+    expect(Credential.deserialize(receivedCredential!).challenge.id).toBe("trusted-proof");
+  });
+
   it("rejects zero-amount proof challenges in MACH transfer", async () => {
     const machProof = Challenge.from({
       id: "mach-proof",
