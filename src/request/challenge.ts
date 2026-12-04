@@ -5,6 +5,8 @@ import { machineTokenDeployments } from "mppx/tempo";
 import { isAddress } from "viem";
 import { Channel as TempoChannel } from "viem/tempo";
 
+import { caip2 } from "../payment/funding.js";
+import { requirement } from "../payment/requirement.js";
 import { originFromUrl } from "../payment/session-store.js";
 import { paymentError, usageError } from "../shared/errors.js";
 import { escrowContract } from "../shared/network.js";
@@ -127,24 +129,37 @@ function hasInvalidOrExpiredExpiry(challenge: Challenge.Challenge) {
 
 function isUsableTrustedProof(
   challenge: Challenge.Challenge,
+  expectedChain: number,
   requestUrl: string,
   options: Pick<RequestOptions, "trustProofRealms" | "paymentToken">,
 ) {
   const request = challenge.request as Record<string, unknown>;
   const currency = stringValue(request.currency);
   const details = getRecord(request.methodDetails);
-  return (
-    isCanonicalZeroAmountProof(challenge) &&
-    isTrustedProofRealm(challenge.realm, requestUrl, options) &&
-    !hasInvalidOrExpiredExpiry(challenge) &&
-    isAddress(currency) &&
-    !isMachPaymentToken(currency) &&
+  if (
     !(
-      isMachPaymentToken(options.paymentToken) &&
-      Array.isArray(details.splits) &&
-      details.splits.length > 0
+      isCanonicalZeroAmountProof(challenge) &&
+      isTrustedProofRealm(challenge.realm, requestUrl, options) &&
+      !hasInvalidOrExpiredExpiry(challenge) &&
+      isAddress(currency) &&
+      !isMachPaymentToken(currency) &&
+      !(
+        isMachPaymentToken(options.paymentToken) &&
+        (details.machineTokenEnabled !== true ||
+          (Array.isArray(details.splits) && details.splits.length > 0))
+      )
     )
-  );
+  ) {
+    return false;
+  }
+  try {
+    const parsed = requirement(challenge);
+    return (
+      parsed.protocol === "mpp" && parsed.amount === 0n && parsed.network === caip2(expectedChain)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function selectTempoChargeOffer(
@@ -167,7 +182,10 @@ function selectTempoChargeOffer(
     isCanonicalZeroAmountProof(firstCharge) &&
     !isTrustedProofRealm(firstCharge.realm, requestUrl, options)
   ) {
-    return charges.find((offer) => isUsableTrustedProof(offer, requestUrl, options)) ?? firstCharge;
+    return (
+      charges.find((offer) => isUsableTrustedProof(offer, expectedChain, requestUrl, options)) ??
+      firstCharge
+    );
   }
   return firstCharge;
 }
@@ -401,7 +419,8 @@ export function chargeChallengeFromHeader(
     );
     const retrySelected = selectTempoChargeOffer(retryCharges, expectedChain, requestUrl, options);
     if (retrySelected && isZeroAmountProofChallenge(retrySelected)) {
-      if (!isUsableTrustedProof(retrySelected, requestUrl, options)) return undefined;
+      if (!isUsableTrustedProof(retrySelected, expectedChain, requestUrl, options))
+        return undefined;
       const request = retrySelected.request as Record<string, unknown>;
       const methodDetails = getRecord(request.methodDetails);
       const recipient = stringValue(request.recipient).toLowerCase();

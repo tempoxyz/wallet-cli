@@ -719,6 +719,121 @@ describe("zero-amount Tempo proof realm ownership", () => {
     ).toBe("untrusted-proof");
   });
 
+  it("skips owned zero-amount proofs with conflicting or missing requirement networks during promotion and fallback", () => {
+    const session = Challenge.from({
+      id: "session-offer",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "session",
+      request: {
+        amount: "1000",
+        currency: usdc,
+        recipient: "0x0000000000000000000000000000000000000001",
+        methodDetails: { chainId: 4217 },
+      },
+    });
+    const foreignProof = proofChallenge("other.example", { id: "foreign-proof" });
+    const conflictingNetworkProof = Challenge.from({
+      id: "conflicting-network-proof",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "0",
+        currency: usdc,
+        network: "eip155:8453",
+        methodDetails: { chainId: 4217 },
+      },
+    });
+    const missingChainIdProof = Challenge.from({
+      id: "missing-chain-id-proof",
+      realm: "api.example.com",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "0",
+        currency: usdc,
+        methodDetails: {},
+      },
+    });
+    const validOwnedProof = proofChallenge("api.example.com", { id: "valid-owned-proof" });
+    const options = parseRequestArgs(["https://api.example.com/v1"]);
+
+    // Skips conflicting and missing-chainId owned proofs and promotes the valid owned proof.
+    const promoted = preparePaymentChallenge(
+      new Response(null, {
+        status: 402,
+        headers: {
+          "www-authenticate": [
+            foreignProof,
+            conflictingNetworkProof,
+            missingChainIdProof,
+            validOwnedProof,
+          ]
+            .map(Challenge.serialize)
+            .join(", "),
+        },
+      }),
+      options,
+      "https://api.example.com/v1",
+    );
+    expect(promoted.challenge.id).toBe("valid-owned-proof");
+
+    // Without a valid owned proof, keeps the initial foreign proof so realm validation refuses it.
+    const keptForeign = preparePaymentChallenge(
+      new Response(null, {
+        status: 402,
+        headers: {
+          "www-authenticate": [foreignProof, conflictingNetworkProof, missingChainIdProof]
+            .map(Challenge.serialize)
+            .join(", "),
+        },
+      }),
+      options,
+      "https://api.example.com/v1",
+    );
+    expect(keptForeign.challenge.id).toBe("foreign-proof");
+
+    // Session fallback promotes the valid owned proof and omits advice when only invalid owned proofs exist.
+    const fallbackPromotedHeader = [
+      session,
+      foreignProof,
+      conflictingNetworkProof,
+      missingChainIdProof,
+      validOwnedProof,
+    ]
+      .map(Challenge.serialize)
+      .join(", ");
+    expect(
+      chargeChallengeFromHeader(
+        fallbackPromotedHeader,
+        session,
+        options,
+        "https://api.example.com/v1",
+      )?.id,
+    ).toBe("valid-owned-proof");
+
+    for (const invalidOffers of [
+      [session, foreignProof, conflictingNetworkProof],
+      [session, conflictingNetworkProof],
+      [session, missingChainIdProof],
+    ]) {
+      const header = invalidOffers.map(Challenge.serialize).join(", ");
+      expect(
+        chargeChallengeFromHeader(header, session, options, "https://api.example.com/v1"),
+      ).toBeUndefined();
+      expect(
+        chargeFallbackError(
+          header,
+          session,
+          options,
+          new Error("session failed"),
+          "https://api.example.com/v1",
+        ),
+      ).toBeUndefined();
+    }
+  });
+
   it("keeps the proof-realm refusal when paired with an unfunded MACH session", async () => {
     const machSession = Challenge.from({
       id: "mach-session",
