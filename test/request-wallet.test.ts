@@ -145,7 +145,14 @@ it.each(problems.flatMap((problem) => intents.map((intent) => ({ ...problem, ...
     const io = { stdout: capture(), stderr: capture() };
 
     const error = await runRequest(
-      [...(network ? ["-n", network] : []), "--payment-intent", intent, server.url],
+      [
+        ...(network ? ["-n", network] : []),
+        "--payment-intent",
+        intent,
+        "--trust-proof-realm",
+        "local",
+        server.url,
+      ],
       io,
     ).catch((caught: unknown) => caught);
 
@@ -189,7 +196,7 @@ it.each([
   const server = await fixture({ offers: [challenge("charge")] });
   const io = { stdout: capture(), stderr: capture() };
 
-  await runRequest([...args, server.url], io);
+  await runRequest([...args, "--trust-proof-realm", "local", server.url], io);
 
   expect(io.stdout.text()).toBe("paid");
   expect(server.requests()).toBe(2);
@@ -244,9 +251,13 @@ it.each(problems.filter((problem) => !problem.network))(
     if (state) await writeWalletState(state);
     const server = await fixture({ offers: [challenge("charge")] });
 
-    const result = await exec(process.execPath, [cliBundle("request"), "-j", server.url], {
-      env: { ...process.env, HOME: home, TEMPO_PRIVATE_KEY: "", TEMPO_WALLET_NETWORK: "mainnet" },
-    }).catch((error: { code: number; stdout: string; stderr: string }) => error);
+    const result = await exec(
+      process.execPath,
+      [cliBundle("request"), "-j", "--trust-proof-realm", "local", server.url],
+      {
+        env: { ...process.env, HOME: home, TEMPO_PRIVATE_KEY: "", TEMPO_WALLET_NETWORK: "mainnet" },
+      },
+    ).catch((error: { code: number; stdout: string; stderr: string }) => error);
 
     expect(result).toMatchObject({ code: 4, stdout: "" });
     expect(JSON.parse(result.stderr)).toEqual({

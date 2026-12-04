@@ -492,26 +492,26 @@ it.each<{ name: string; cumulative: bigint; topUp?: { required: bigint; accepted
     cumulative: 995_000n,
     topUp: { required: 500_000n, accepted: 995_000n },
   },
-])("stores the challenge a reused session is paid under for a later close, after $name", async ({
-  cumulative,
-  topUp,
-}) => {
-  await useTempHome();
-  await writeWalletState(walletState());
-  onChain.deposit = 1_000_000n;
-  const challenge = offer("session", {}, "Payment-Authorization");
-  const origin = await service({ challenge, receipt: sessionReceipt(10_000n), topUp });
-  await storeSession(origin, { cumulative_amount: cumulative });
-  const io = { stdout: capture(), stderr: capture() };
+])(
+  "stores the challenge a reused session is paid under for a later close, after $name",
+  async ({ cumulative, topUp }) => {
+    await useTempHome();
+    await writeWalletState(walletState());
+    onChain.deposit = 1_000_000n;
+    const challenge = offer("session", {}, "Payment-Authorization");
+    const origin = await service({ challenge, receipt: sessionReceipt(10_000n), topUp });
+    await storeSession(origin, { cumulative_amount: cumulative });
+    const io = { stdout: capture(), stderr: capture() };
 
-  await runRequest([`${origin}/paid`], io);
+    await runRequest([`${origin}/paid`], io);
 
-  const [stored] = await readSessionRecordsByOrigin(origin);
-  expect(JSON.parse(stored!.challenge_echo)).toMatchObject({
-    id: challenge.id,
-    header: "Payment-Authorization",
-  });
-});
+    const [stored] = await readSessionRecordsByOrigin(origin);
+    expect(JSON.parse(stored!.challenge_echo)).toMatchObject({
+      id: challenge.id,
+      header: "Payment-Authorization",
+    });
+  },
+);
 
 it("keeps the caller's Authorization off a top-up sent in Payment-Authorization", async () => {
   await useTempHome();
@@ -570,7 +570,15 @@ it.each<{
   const meta = join(home, "meta.json");
   const io = { stdout: capture(), stderr: capture() };
 
-  const result = runRequest(["--write-meta", meta, `${origin}/paid`], io);
+  const result = runRequest(
+    [
+      ...(challenge?.request.amount === "0" ? ["--trust-proof-realm", "local"] : []),
+      "--write-meta",
+      meta,
+      `${origin}/paid`,
+    ],
+    io,
+  );
 
   if (code) await expect(result).rejects.toMatchObject({ code });
   else await result;

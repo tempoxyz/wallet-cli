@@ -18,6 +18,7 @@ import {
   preparePaymentChallenge,
   selectPaymentTokenResponse,
   tempoPaymentChallengeResponse,
+  validateProofRealm,
 } from "./challenge.js";
 import { cloneRequestInit, type FetchPlan } from "./fetch.js";
 import {
@@ -219,6 +220,7 @@ async function payCharge(
   options: RequestOptions,
 ) {
   try {
+    validateProofRealm(selectedChallenge, request.url, options);
     const identity = await resolvePaymentIdentity(options);
     const getClient = identity.getClient;
     const methodOptions = {

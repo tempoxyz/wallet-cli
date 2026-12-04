@@ -149,7 +149,9 @@ describe("generated CLI metadata", () => {
   it("documents insecure TLS and the insecure payment opt-in", async () => {
     const help = await requestCli(["--help"]);
     expect(help).toMatch(/--insecure, -k\s+Allow insecure TLS connections/);
+    expect(help).toContain("--allow-cross-origin-payment");
     expect(help).toContain("--allow-insecure-payment");
+    expect(help).toContain("--trust-proof-realm");
 
     const description = JSON.parse(await requestCli(["--describe"])) as {
       args: { help: string; long?: string | undefined; name: string }[];
@@ -161,7 +163,16 @@ describe("generated CLI metadata", () => {
       }),
     );
     expect(description.args).toContainEqual(
+      expect.objectContaining({
+        long: "--allow-cross-origin-payment",
+        name: "allow_cross_origin_payment",
+      }),
+    );
+    expect(description.args).toContainEqual(
       expect.objectContaining({ long: "--allow-insecure-payment", name: "allow_insecure_payment" }),
+    );
+    expect(description.args).toContainEqual(
+      expect.objectContaining({ long: "--trust-proof-realm", name: "trust_proof_realm" }),
     );
   });
 

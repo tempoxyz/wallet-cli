@@ -63,7 +63,9 @@ export function chargePolicy(
   challenge: Pick<Challenge.Challenge, "intent" | "request">,
   limits: SpendLimits,
 ): Policy.Policy {
-  if (challenge.intent === "subscription" || challenge.request.amount === "0") return {};
+  const amount = challenge.request.amount;
+  const isZero = typeof amount === "string" && /^\d+$/.test(amount) && BigInt(amount) === 0n;
+  if (challenge.intent === "subscription" || isZero) return {};
   return { maxPayment: maxPaymentAssets(limits) };
 }
 
