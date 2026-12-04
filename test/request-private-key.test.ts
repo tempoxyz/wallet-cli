@@ -226,6 +226,12 @@ it.each([
     header: charge({}, undefined, "Content-Type"),
     args: [],
   },
+  // mppx accepts no named field but Payment-Authorization, the default included.
+  {
+    name: "explicit Authorization header",
+    header: charge({}, undefined, "Authorization"),
+    args: [],
+  },
   { name: "network mismatch", header: charge({ methodDetails: { chainId: 42431 } }), args: [] },
   { name: "expired challenge", header: charge({}, "2000-01-01T00:00:00Z"), args: [] },
   {
@@ -242,19 +248,6 @@ it.each([
   ).rejects.toMatchObject({ code: row.code ?? "E_PAYMENT" });
   expect(io.stderr.text()).toBe("");
   expect(server.requests()).toBe(1);
-});
-
-it("pays a challenge that names Authorization explicitly", async () => {
-  await useTempHome();
-  await writeWalletState(walletState());
-  // Written by hand: Challenge.serialize omits a header that names the default field.
-  const server = await fixture(`${charge()}, header="Authorization"`);
-  const io = { stdout: capture(), stderr: capture() };
-
-  await runRequest(["--private-key", testPrivateKey2, server.url], io);
-
-  expect(JSON.parse(io.stdout.text()).source).toMatch(new RegExp(`${flagAddress}$`, "i"));
-  expect(server.requests()).toBe(2);
 });
 
 it("keeps keys out of the actual CLI output", async () => {
@@ -287,14 +280,13 @@ it("keeps keys out of the actual CLI output", async () => {
 
 // A zero-amount charge is authorized with a signed proof, so no funds or RPC are involved.
 function charge(request: Record<string, unknown> = {}, expires?: string, header?: string) {
-  return Challenge.serialize(
+  const challenge = Challenge.serialize(
     Challenge.from({
       id: "private-key",
       realm: "local",
       method: "tempo",
       intent: "charge",
       ...(expires ? { expires } : {}),
-      ...(header ? { header } : {}),
       request: {
         amount: "0",
         currency: "0x20c0000000000000000000000000000000000000",
@@ -303,6 +295,8 @@ function charge(request: Record<string, unknown> = {}, expires?: string, header?
       },
     }),
   );
+  // Written by hand: mppx builds no challenge that selects another field than Payment-Authorization.
+  return header ? `${challenge}, header="${header}"` : challenge;
 }
 
 async function fixture(wwwAuthenticate = charge()) {
