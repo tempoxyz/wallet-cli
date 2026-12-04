@@ -230,6 +230,41 @@ describe("SSE JSON buffering limits", () => {
     expect(oversized.pulls()).toBe(11);
   });
 
+  it("preserves empty data: lines, leading blank lines in multi-line events, and inline BOM characters", async () => {
+    const { response } = chunkedResponse([
+      "data:\n\n",
+      "data:\ndata:\n\n",
+      "data:\ndata:\ndata: hi\n\n",
+      "data: \ufeffkept\n\n",
+    ]);
+    const events = await collectSse(response, { maxLineBytes: 64, maxEventBytes: 64 });
+    expect(events.map((event) => event.data)).toEqual(["", "\n", "\n\nhi", "\ufeffkept"]);
+  });
+
+  it("buffers lines arriving one byte per chunk without retaining per-chunk wrappers", async () => {
+    // Line length: "data: " (6) + 8186 bytes = 8192 bytes, split into 1-byte chunks across multiple buffer growths.
+    const payload = "a".repeat(8186);
+    const raw = Buffer.from(`data: ${payload}\n\n`);
+    const oneByteChunks = Array.from(raw, (byte) => new Uint8Array([byte]));
+    const exact = chunkedResponse(oneByteChunks);
+    const events = await collectSse(exact.response, { maxLineBytes: 8192, maxEventBytes: 8192 });
+    expect(events).toMatchObject([{ event: "data", data: payload }]);
+
+    const overRaw = Buffer.from(`data: ${payload}z\n\n`);
+    const overChunks = Array.from(overRaw, (byte) => new Uint8Array([byte]));
+    const oversized = chunkedResponse(overChunks);
+    await expect(
+      collectSse(oversized.response, { maxLineBytes: 8192, maxEventBytes: 8192 }),
+    ).rejects.toMatchObject({
+      code: "E_NETWORK",
+      exitCode: 3,
+      retryable: false,
+      message: "SSE line exceeded maximum size of 8192 bytes",
+    });
+    expect(oversized.cancelled()).toBe(true);
+    expect(oversized.pulls()).toBe(8193);
+  });
+
   it("enforces default 1 MiB line and 4 MiB event limits through writeResponseBody", async () => {
     const options = parseRequestArgs(["--sse-json", "http://127.0.0.1/stream"]);
 
