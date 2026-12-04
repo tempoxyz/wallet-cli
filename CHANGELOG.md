@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.0 (2026-12-04)
+
+### Minor Changes
+
+- `tempo wallet swap <amount> <token> MACH` now buys MACH from the MACH minter on mainnet and testnet, which sells it 1:1 for USD stablecoins, instead of refusing it. The quote, the approve and the swap call go to the minter, and the dry run and receipt name it as `dex`. `--exact-out`, slippage bounds, access-key limits and idempotency keys work as for DEX swaps. MACH as the input token is still refused, now with "MACH cannot be swapped out".
+
+### Patch Changes
+
+- Recovering a cross-chain funding now counts a bridge as completed only when the destination transactions the provider names transferred the output to the payer, so USDC the payer already held never counts as a delivery, and one a payment already spent still settles. A bridge still pending no longer blocks a payment the payer's balance covers along with what that bridge's payment needs from it.
+- Updated the ws dependency to 8.23.0 to resolve a security advisory (GHSA-37g9-w4hg-h9qr).
+- Respect explicit non-MACH `--payment-token` selections on machine-enabled charges instead of settling through MACH, simulate automatic MACH routes before skipping Tempo DEX funding or falling back across offers, preserve closing session records during session reuse, clamp undersized `suggestedDeposit` values to the per-call amount, and match the channel currency and protocol during cooperative session closes.
+
 ## 0.16.0 (2026-11-30)
 
 ### Minor Changes
