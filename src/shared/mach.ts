@@ -19,8 +19,8 @@ export function machToken(chain: number) {
  * MACH is only ever its output.
  */
 const machMinters: Partial<Record<number, `0x${string}`>> = {
-  4217: "0xE4Bf59eD84F55fDE2F9dDc9337809003F4bB0Af3",
-  42431: "0x90e980b369CC2F56f971c97D0A0C644cc32D1633",
+  4217: "0x8ADf65790eDBF8e0f576B3cC7fBFC7641ab6603B",
+  42431: "0x1A8e60863F8FE6E3fa7d2650A5235FcCb354788C",
 };
 
 /** The minter that sells MACH on this chain, or undefined where MACH cannot be bought by swap. */
