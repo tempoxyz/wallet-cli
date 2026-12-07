@@ -225,12 +225,16 @@ it.each([
     name: "unsupported credential header",
     header: charge({}, undefined, "Content-Type"),
     args: [],
+    message:
+      "Server offered no supported payment challenge. Skipped 1 challenge that selects a credential header other than Payment-Authorization",
   },
   // mppx accepts no named field but Payment-Authorization, the default included.
   {
     name: "explicit Authorization header",
     header: charge({}, undefined, "Authorization"),
     args: [],
+    message:
+      "Server offered no supported payment challenge. Skipped 1 challenge that selects a credential header other than Payment-Authorization",
   },
   { name: "network mismatch", header: charge({ methodDetails: { chainId: 42431 } }), args: [] },
   { name: "expired challenge", header: charge({}, "2000-01-01T00:00:00Z"), args: [] },
@@ -245,7 +249,10 @@ it.each([
   const io = { stdout: capture(), stderr: capture() };
   await expect(
     runRequest(["--private-key", testPrivateKey2, ...row.args, server.url], io),
-  ).rejects.toMatchObject({ code: row.code ?? "E_PAYMENT" });
+  ).rejects.toMatchObject({
+    code: row.code ?? "E_PAYMENT",
+    ...(row.message ? { message: row.message } : {}),
+  });
   expect(io.stderr.text()).toBe("");
   expect(server.requests()).toBe(1);
 });
