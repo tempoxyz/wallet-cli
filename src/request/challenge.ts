@@ -16,8 +16,10 @@ import { enforceMaxSpend } from "./spend.js";
 
 /**
  * Whether a challenge selects a field a Payment credential may go in: `Authorization` (the
- * default, also when named) or `Payment-Authorization`, matched case-insensitively. Any other
- * field, such as `Content-Type`, would let a server overwrite a request header with the credential.
+ * default) or `Payment-Authorization`, matched case-insensitively. Any other field, such as
+ * `Content-Type`, would let a server overwrite a request header with the credential. mppx parses
+ * no challenge that names a field other than `Payment-Authorization`, so a 402 that names
+ * `Authorization` is skipped before it gets here.
  */
 export function hasSupportedCredentialHeader(challenge: Challenge.Challenge) {
   const header = challenge.header?.toLowerCase();
@@ -49,9 +51,17 @@ export function preparePaymentChallenge(
   } catch {
     throw paymentError("Malformed payment challenge");
   }
-  // Skip offers that select an unsupported credential field, as mppx 0.21 rejects them.
+  // mppx already skips offers that select a credential field other than Payment-Authorization, as
+  // the spec requires, so this filter only guards against one it would still parse.
   challenges = challenges.filter(hasSupportedCredentialHeader);
-  if (challenges.length === 0) throw paymentError("Malformed payment challenge");
+  if (challenges.length === 0) {
+    const skipped = Challenge.countUnsupportedCredentialHeaders(header);
+    throw paymentError(
+      skipped > 0
+        ? Challenge.withSkippedChallenges("Server offered no supported payment challenge", skipped)
+        : "Malformed payment challenge",
+    );
+  }
   const expectedChain = requestNetwork(options).chainId;
   const networkChallenges = challenges.filter(
     (offer) => paymentChallengeChainId(offer, options) === expectedChain,

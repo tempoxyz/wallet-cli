@@ -18,12 +18,12 @@ describe("mppx install", () => {
   it("installs exactly one mppx, the pinned one, for every dependent", () => {
     const mppx = installed("mppx");
     const manifest = JSON.parse(readFileSync(join(mppx, "package.json"), "utf8"));
-    expect(manifest).toMatchObject({ name: "mppx", version: "0.13.6" });
+    expect(manifest).toMatchObject({ name: "mppx", version: "0.22.7" });
     for (const dependent of ["machine-fetch", "accounts"])
       expect(installed("mppx", dependent)).toBe(mppx);
     const lock = readFileSync(join(root, "pnpm-lock.yaml"), "utf8");
     expect([...new Set(lock.match(/^ {2}mppx@[^(:\n]+(?::[^(:\n]+)?/gm))]).toEqual([
-      "  mppx@0.13.6",
+      "  mppx@0.22.7",
     ]);
   });
 
