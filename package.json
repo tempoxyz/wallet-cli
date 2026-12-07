@@ -44,10 +44,10 @@
     "accounts": "0.21.0",
     "incur": "0.7.1",
     "machine-fetch": "0.6.0",
-    "mppx": "0.13.6",
+    "mppx": "0.22.2",
     "qr": "0.7.2",
-    "undici": "8.12.2",
-    "viem": "2.57.1"
+    "undici": "8.14.0",
+    "viem": "2.58.8"
   },
   "devDependencies": {
     "@types/node": "26.5.1",
