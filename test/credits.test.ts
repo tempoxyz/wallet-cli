@@ -434,6 +434,20 @@ describe("legacy credit spending", () => {
     },
   );
 
+  it("rejects a charge that sets a server memo before signing", async () => {
+    const offer = Challenge.deserialize(challenge);
+    offer.request.methodDetails = { chainId: 4217, memo: `0x${"ab".repeat(32)}` };
+    const fetch = vi.spyOn(globalThis, "fetch");
+    await expect(
+      transferCredits({ options: { "mpp-challenge": Challenge.serialize(offer) } }),
+    ).rejects.toMatchObject({
+      code: "E_USAGE",
+      message: "MPP challenges that set a memo are not supported with --credits",
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+
   it("uses mppx's genuine challenge rather than Payment text in a quoted parameter", async () => {
     const fake = Challenge.deserialize(challenge);
     fake.request.recipient = "0x3333333333333333333333333333333333333333";
