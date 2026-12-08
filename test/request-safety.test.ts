@@ -261,7 +261,7 @@ it("authenticates a zero-amount charge without a recipient or RPC access", async
   // Only the quote reads the RPC, for the payer's balance and its chain.
   expect(server.counts()).toEqual({ requests: 1, authenticated: 0, rpc: 2 });
 
-  const result = await server.run("--max-spend", "0");
+  const result = await server.run("--max-spend", "0", "--trust-proof-realm", "local");
   expect(result.code).toBe(0);
   expect(JSON.parse(result.stdout)).toMatchObject({
     type: "proof",
@@ -336,6 +336,8 @@ it.each([
   async ({ insecure, allow, dryRun, outcome }) => {
     const server = await fixture("charge", 4217, { amount: "0", recipient: undefined });
     const result = await server.run(
+      "--trust-proof-realm",
+      "local",
       ...(insecure ? ["-k"] : []),
       ...(allow ? ["--allow-insecure-payment"] : []),
       ...(dryRun ? ["--dry-run"] : []),

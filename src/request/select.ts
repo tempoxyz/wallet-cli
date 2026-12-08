@@ -6,7 +6,11 @@ import { paymentError, usageError } from "../shared/errors.js";
 import { createTempoPublicClient } from "../shared/network.js";
 import { escapeInvisible } from "../shared/utils.js";
 import { loadRemotePayer } from "../wallet/remote-payer.js";
-import { challengeAmount, preparePaymentChallenge } from "./challenge.js";
+import {
+  challengeAmount,
+  isZeroAmountProofChallenge,
+  preparePaymentChallenge,
+} from "./challenge.js";
 import { fundingSetting } from "./funding-mode.js";
 import { privateKeySigner, requestNetwork, walletIdentity } from "./identity.js";
 import { type EvmOffer, evmOffers, offersTempo } from "./offers.js";
@@ -101,6 +105,7 @@ async function tempoRank(
     return undefined;
   }
   if (challenge.intent !== "charge") return 1;
+  if (isZeroAmountProofChallenge(challenge)) return 1;
   const payer = await tempoPayerAddress(options);
   if (!payer) return undefined;
   const chainId = requestNetwork(options).chainId;

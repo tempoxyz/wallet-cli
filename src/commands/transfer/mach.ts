@@ -7,12 +7,17 @@ import { Mppx, tempo } from "mppx/client";
 
 import type { RetiredFlag } from "../../cli/argv.js";
 import { CtaError } from "../../cli/incur-compat.js";
-import { commandError, paymentOutcomeUnknownError, usageError } from "../../shared/errors.js";
+import {
+  commandError,
+  paymentError,
+  paymentOutcomeUnknownError,
+  usageError,
+} from "../../shared/errors.js";
 import { networkFields } from "../../shared/network.js";
 import { nextStep, shellQuote } from "../../shared/next.js";
 import { escapeInvisible } from "../../shared/utils.js";
 import { parseRequestArgs } from "../../request/args.js";
-import { preparePaymentChallenge } from "../../request/challenge.js";
+import { isZeroAmountProofChallenge, preparePaymentChallenge } from "../../request/challenge.js";
 import { resolvePaymentIdentity, resolvePaymentNetwork } from "../../request/identity.js";
 import { machChargeParameters } from "../../request/mach.js";
 
@@ -91,6 +96,8 @@ export async function transferMach(options: {
     requestOptions.url,
     service(challengeRealm(header)),
   );
+  if (isZeroAmountProofChallenge(challenge))
+    throw paymentError("MACH transfer does not support zero-amount proof challenges");
   const output = {
     amount: formatUnits(BigInt(challenge.request.amount as string), 6),
     raw_amount: String(challenge.request.amount),

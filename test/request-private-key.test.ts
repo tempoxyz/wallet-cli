@@ -98,7 +98,10 @@ it.each([
 
   const paid = { stdout: capture(), stderr: capture() };
   const metaPath = join(home, "meta.json");
-  await runRequest([...args, "--write-meta", metaPath, server.url], paid);
+  await runRequest(
+    [...args, "--trust-proof-realm", "local", "--write-meta", metaPath, server.url],
+    paid,
+  );
   if (row.signer.address)
     expect(JSON.parse(paid.stdout.text()).source).toMatch(
       new RegExp(`${row.signer.address}$`, "i"),
@@ -203,6 +206,8 @@ it("sends the credential in Payment-Authorization when the challenge selects it"
     [
       "--private-key",
       testPrivateKey2,
+      "--trust-proof-realm",
+      "local",
       "-H",
       "Authorization: Bearer app",
       `http://127.0.0.1:${address.port}`,
@@ -238,6 +243,7 @@ it.each([
   },
   { name: "network mismatch", header: charge({ methodDetails: { chainId: 42431 } }), args: [] },
   { name: "expired challenge", header: charge({}, "2000-01-01T00:00:00Z"), args: [] },
+  { name: "untrusted proof realm", header: charge(), args: [] },
   {
     name: "over max spend",
     header: charge({ amount: "6000", recipient: "0x0000000000000000000000000000000000000001" }),
@@ -265,13 +271,21 @@ it("keeps keys out of the actual CLI output", async () => {
       env: { ...process.env, TEMPO_PRIVATE_KEY: "", TEMPO_WALLET_NETWORK: "mainnet" },
     }).catch((error: { stdout: string; stderr: string; code: number }) => error);
 
-  const paid = await cli("--private-key", testPrivateKey2);
+  const paid = await cli("--private-key", testPrivateKey2, "--trust-proof-realm", "local");
   expect(paid.stderr).toBe(`${flagNotice}${flagWarning}`);
   expect(`${paid.stdout}${paid.stderr}`).not.toContain(testPrivateKey2.slice(2));
 
   // Structured output keeps stderr free of plain-text notices and attributes the payer in metadata.
   const metaPath = join(home, "meta.json");
-  const structured = await cli("-j", "--private-key", testPrivateKey2, "--write-meta", metaPath);
+  const structured = await cli(
+    "-j",
+    "--private-key",
+    testPrivateKey2,
+    "--trust-proof-realm",
+    "local",
+    "--write-meta",
+    metaPath,
+  );
   expect(JSON.parse(structured.stdout).source).toMatch(new RegExp(`${flagAddress}$`, "i"));
   expect(structured.stderr).toBe("");
   expect(JSON.parse(await readFile(metaPath, "utf8")).signer).toEqual(flagMeta);

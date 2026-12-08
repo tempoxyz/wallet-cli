@@ -159,15 +159,17 @@ export async function fetchWithRedirects(
   sameOriginOnly = false,
 ) {
   let current = { init: cloneRequestInit(request.init), url: request.url };
+  const initialOrigin = new URL(request.url).origin;
+  let crossedOrigin: string | undefined;
   const limit = options.followRedirects ? (options.maxRedirs ?? 10) : 0;
 
   for (let redirects = 0; ; redirects++) {
     const response = await fetchImpl(current.url, cloneRequestInit(current.init));
     if (!options.followRedirects || !isRedirectStatus(response.status))
-      return { request: current, response };
+      return { request: current, response, crossedOrigin };
 
     const location = response.headers.get("location");
-    if (!location) return { request: current, response };
+    if (!location) return { request: current, response, crossedOrigin };
     await response.body?.cancel().catch(() => undefined);
     if (redirects >= limit) throw networkError(`Too many redirects: exceeded ${limit}`);
 
@@ -179,6 +181,7 @@ export async function fetchWithRedirects(
     const crossOrigin = nextUrl.origin !== new URL(current.url).origin;
     if (sameOriginOnly && crossOrigin)
       throw networkError("Refusing to forward a payment credential to another origin");
+    if (nextUrl.origin !== initialOrigin) crossedOrigin ??= nextUrl.origin;
 
     current = redirectRequest(current, response.status, nextUrl.toString());
   }

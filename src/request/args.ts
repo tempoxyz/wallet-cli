@@ -20,6 +20,7 @@ export function parseRequestArgs(argv: readonly string[]): RequestOptions {
     form: [],
     headers: [],
     paymentIntent: "auto",
+    trustProofRealms: [],
   };
   const positionals: string[] = [];
 
@@ -101,8 +102,14 @@ export function parseRequestArgs(argv: readonly string[]): RequestOptions {
       case "--insecure":
         options.insecure = true;
         break;
+      case "--allow-cross-origin-payment":
+        options.allowCrossOriginPayment = true;
+        break;
       case "--allow-insecure-payment":
         options.allowInsecurePayment = true;
+        break;
+      case "--trust-proof-realm":
+        options.trustProofRealms!.push(requireValue(argv, ++index, arg));
         break;
       case "--stream":
         options.stream = true;
@@ -242,6 +249,9 @@ export function validateRequestOptions(options: RequestOptions) {
   }
   options.paymentToken = paymentTokenValue(options);
   if (options.paymentIntent !== undefined) paymentIntentValue(options.paymentIntent);
+  for (const realm of options.trustProofRealms ?? []) {
+    if (realm.length === 0) throw usageError("--trust-proof-realm must not be empty");
+  }
   for (const [value, flag] of [
     [options.maxTime, "--timeout"],
     [options.connectTimeout, "--connect-timeout"],

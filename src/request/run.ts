@@ -1,5 +1,6 @@
 import { receiptSummary } from "../payment/receipt.js";
 import { httpError, paymentOutcomeUnknownError, paymentError } from "../shared/errors.js";
+import { escapeInvisible } from "../shared/utils.js";
 import { parseRequestArgs, paymentTokenValue, validateRequestOptions } from "./args.js";
 import { preparePaymentChallenge } from "./challenge.js";
 import { payAndRetryRequest } from "./charge.js";
@@ -36,7 +37,7 @@ export async function executeRequest(options: RequestOptions, io: RequestRunOpti
   const started = Date.now();
   const plan = await buildFetchRequest(options);
   const method = plan.init.method ?? "GET";
-  let { request, response } = await fetchWithRetries(plan, options);
+  let { request, response, crossedOrigin } = await fetchWithRetries(plan, options);
 
   let paid = false;
 
@@ -60,6 +61,26 @@ export async function executeRequest(options: RequestOptions, io: RequestRunOpti
   }
 
   if (response.status === 402) {
+    if (!options.dryRun) {
+      if (options.insecure && !options.allowInsecurePayment)
+        throw paymentError(
+          "Refusing to pay over a connection with TLS certificate verification disabled (--insecure); pass --allow-insecure-payment to override",
+        );
+      const requestedOrigin = new URL(options.url).origin;
+      const challengedOrigin = new URL(request.url).origin;
+      if (
+        !options.allowCrossOriginPayment &&
+        (challengedOrigin !== requestedOrigin || crossedOrigin)
+      ) {
+        const detail =
+          challengedOrigin !== requestedOrigin
+            ? `from ${escapeInvisible(requestedOrigin)} to ${escapeInvisible(challengedOrigin)}`
+            : `from ${escapeInvisible(requestedOrigin)} via ${escapeInvisible(crossedOrigin!)}`;
+        throw paymentError(
+          `Refusing to pay after a cross-origin redirect ${detail}; verify the redirect before retrying with --allow-cross-origin-payment`,
+        );
+      }
+    }
     // Only payment depends on the network, so free requests never read the wallet store.
     options.network = (await resolvePaymentNetwork(options)).name;
     options.paymentToken = paymentTokenValue(options);
@@ -80,10 +101,6 @@ export async function executeRequest(options: RequestOptions, io: RequestRunOpti
       return;
     }
 
-    if (options.insecure && !options.allowInsecurePayment)
-      throw paymentError(
-        "Refusing to pay over a connection with TLS certificate verification disabled (--insecure); pass --allow-insecure-payment to override",
-      );
     response = await payAndRetryRequest(paymentResponse, request, options, stderr);
     paid = true;
   }

@@ -1,4 +1,5 @@
 export type RequestOptions = {
+  allowCrossOriginPayment?: boolean | undefined;
   allowInsecurePayment?: boolean | undefined;
   bearer?: string | undefined;
   compressed?: boolean | undefined;
@@ -49,6 +50,7 @@ export type RequestOptions = {
   sseJson?: boolean | undefined;
   stream?: boolean | undefined;
   toon?: string | undefined;
+  trustProofRealms?: string[] | undefined;
   url: string;
   user?: string | undefined;
   userAgent?: string | undefined;
