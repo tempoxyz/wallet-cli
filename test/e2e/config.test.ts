@@ -102,6 +102,22 @@ describe('config get', () => {
     `)
   })
 
+  test('a .env file in the working directory sets no setting', async () => {
+    const cwd = Fs.mkdtempSync(Path.join(Env.home(), 'cwd-'))
+    Fs.writeFileSync(Path.join(cwd, '.env'), 'TEMPO_MAX_SPEND=999\n')
+
+    const run = await Cli.run(['wallet', 'config', 'get', 'max-spend'], { cwd, home: Env.home() })
+
+    expect(run.json).toMatchInlineSnapshot(`
+      {
+        "max-spend": {
+          "source": "default",
+          "value": "10",
+        },
+      }
+    `)
+  })
+
   test('fails with E_USAGE for an unknown setting', async () => {
     const run = await Cli.run(['wallet', 'config', 'get', 'funding'], { home: Env.home() })
 

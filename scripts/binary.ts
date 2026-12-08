@@ -54,6 +54,9 @@ for (const name of packages)
       'build',
       entries[name],
       '--compile',
+      // A `.env` or `bunfig.toml` in the working directory must not set the CLI's environment, such as TEMPO_MAX_SPEND.
+      '--no-compile-autoload-dotenv',
+      '--no-compile-autoload-bunfig',
       '--bytecode',
       '--format=esm',
       '--minify',
