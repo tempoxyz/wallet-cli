@@ -92,16 +92,23 @@ export default Cli.command({
           cta: {
             commands: [
               {
-                command: [
-                  'swap',
-                  c.args.amount,
-                  output.tokenIn,
-                  output.tokenOut,
-                  ...bound,
-                  '--slippage-bps',
-                  String(output.slippageBps),
-                  '--yes',
-                ].join(' '),
+                // The reviewed command runs on the same network, with the same access key.
+                command: Network.command(
+                  context.network,
+                  [
+                    'swap',
+                    c.args.amount,
+                    output.tokenIn,
+                    output.tokenOut,
+                    ...bound,
+                    '--slippage-bps',
+                    String(output.slippageBps),
+                    ...(context.keyName ? ['--key', context.keyName] : []),
+                    '--yes',
+                  ]
+                    .map(Process.quote)
+                    .join(' '),
+                ),
                 description: 'Submit the reviewed swap',
               },
             ],

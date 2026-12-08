@@ -5,6 +5,7 @@
  */
 import { Cli, z } from 'incur'
 
+import * as Process from '../../../internal/Process.ts'
 import * as Services from '../../../internal/Services.ts'
 
 export default Cli.command({
@@ -33,9 +34,7 @@ export default Cli.command({
       try {
         const parsed = new URL(`${service.serviceUrl.replace(/\/$/, '')}${endpoint.path}`)
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
-        return /^[\w.:/?=%~-]+$/.test(parsed.href)
-          ? parsed.href
-          : `'${parsed.href.replaceAll("'", "'\\''")}'`
+        return Process.quote(parsed.href)
       } catch {
         return undefined
       }

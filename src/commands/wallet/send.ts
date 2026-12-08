@@ -131,19 +131,26 @@ export default Cli.command({
           cta: {
             commands: [
               {
-                command: [
-                  'send',
-                  c.args.amount,
-                  token.address,
-                  to,
-                  '--fee-token',
-                  preview.feeToken,
-                  ...(c.options.memo === undefined ? [] : ['--memo', memo as string]),
-                  ...(c.options.idempotencyKey === undefined
-                    ? []
-                    : ['--idempotency-key', c.options.idempotencyKey]),
-                  '--yes',
-                ].join(' '),
+                // The reviewed command runs on the same network, with the same access key.
+                command: Network.command(
+                  context.network,
+                  [
+                    'send',
+                    c.args.amount,
+                    token.address,
+                    to,
+                    '--fee-token',
+                    preview.feeToken,
+                    ...(c.options.memo === undefined ? [] : ['--memo', memo as string]),
+                    ...(c.options.idempotencyKey === undefined
+                      ? []
+                      : ['--idempotency-key', c.options.idempotencyKey]),
+                    ...(context.keyName ? ['--key', context.keyName] : []),
+                    '--yes',
+                  ]
+                    .map(Process.quote)
+                    .join(' '),
+                ),
                 description: `Send ${label} to ${to}`,
               },
             ],

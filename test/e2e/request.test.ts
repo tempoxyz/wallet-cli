@@ -261,6 +261,13 @@ describe('request', () => {
     })
   })
 
+  test('quotes a URL with shell syntax in the command that raises the cap', async () => {
+    const url = server.url('/charge/expensive?a=1;b=$(id)')
+    const run = await Cli.run(['request', url], { home: Env.home() })
+
+    expect(failure(run).cta.commands[0].command).toBe(`tempo request --max-spend 20 '${url}'`)
+  })
+
   test('TEMPO_MAX_SPEND and --max-spend set the cap', async () => {
     const home = Env.home()
     const env = await Cli.run(['request', server.url('/charge')], {

@@ -8,6 +8,7 @@ import * as Config from '../Config.ts'
 import * as Context from '../Context.ts'
 import * as Errors from '../Errors.ts'
 import * as Network from '../Network.ts'
+import * as Process from '../Process.ts'
 import * as Rpc from '../Rpc.ts'
 import * as Sessions from '../Sessions.ts'
 import * as Tokens from '../Tokens.ts'
@@ -95,7 +96,7 @@ export async function execute(options: execute.Options) {
       {
         cta: [
           {
-            command: `tempo request --allow-cross-origin-payment -L ${plan.url}`,
+            command: `tempo request --allow-cross-origin-payment -L ${Process.quote(plan.url)}`,
             description: `Pay ${new URL(url).origin}`,
           },
         ],
@@ -208,7 +209,7 @@ export async function execute(options: execute.Options) {
       {
         cta: [
           {
-            command: `tempo request --max-spend ${Tokens.format(amount)} ${url}`,
+            command: `tempo request --max-spend ${Tokens.format(amount)} ${Process.quote(url)}`,
             description: `Allow a payment of ${Tokens.format(amount)}`,
           },
         ],

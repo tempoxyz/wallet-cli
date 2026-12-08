@@ -40,7 +40,7 @@ describe('swap', () => {
         "cta": {
           "commands": [
             {
-              "command": "tempo wallet swap 1 0x20c0000000000000000000000000000000000000 0x20c0000000000000000000000000000000000001 --min-amount-out 0.9949 --slippage-bps 50 --yes",
+              "command": "tempo wallet swap 1 0x20c0000000000000000000000000000000000000 0x20c0000000000000000000000000000000000001 --min-amount-out 0.9949 --slippage-bps 50 --yes --network local",
               "description": "Submit the reviewed swap",
             },
           ],

@@ -71,3 +71,11 @@ export function detach(args: readonly string[], env: NodeJS.ProcessEnv) {
   child.unref()
   return child.pid
 }
+
+/**
+ * Returns `word` quoted for a POSIX shell, so a suggested command that holds input from a user or
+ * a server runs as one word. A word of only safe characters returns as it is.
+ */
+export function quote(word: string) {
+  return /^[\w.:/@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
+}

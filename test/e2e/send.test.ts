@@ -124,6 +124,29 @@ describe('send', () => {
     expect(await balance(home, 'pathUSD')).toBe(before)
   })
 
+  test('--dry-run suggests the reviewed send with its network, its access key, and quoted input', async () => {
+    const run = await Cli.run(
+      [
+        'wallet',
+        'send',
+        '2',
+        'pathUSD',
+        recipient,
+        '--idempotency-key',
+        'a b;c',
+        '--key',
+        'laptop',
+        '--dry-run',
+      ],
+      { home },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json.cta.commands[0].command).toBe(
+      `tempo wallet send 2 0x20c0000000000000000000000000000000000000 ${recipient} --fee-token ${run.json.feeToken} --idempotency-key 'a b;c' --key laptop --yes --network local`,
+    )
+  })
+
   test('--dry-run reports a balance below the amount', async () => {
     const run = await Cli.run(['wallet', 'send', '100000000', 'pathUSD', recipient, '--dry-run'], {
       home,
