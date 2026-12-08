@@ -14,6 +14,7 @@ import { z } from 'incur'
 
 import * as Config from './Config.ts'
 import * as Errors from './Errors.ts'
+import * as Lock from './Lock.ts'
 import type * as Network from './Network.ts'
 import * as Rpc from './Rpc.ts'
 import * as Tokens from './Tokens.ts'
@@ -128,7 +129,7 @@ function write(env: NodeJS.ProcessEnv, file: File) {
  * the write across processes, so two runs never drop each other's channels.
  */
 function update(env: NodeJS.ProcessEnv, fn: (sessions: Record[]) => Record[]) {
-  const release = acquire(`${path(env)}.lock`, { timeout: 10_000 })
+  const release = Lock.acquire(`${path(env)}.lock`, { timeout: 10_000 })
   try {
     const file = read(env)
     write(env, { ...file, sessions: fn(file.sessions) })
@@ -145,57 +146,9 @@ function update(env: NodeJS.ProcessEnv, fn: (sessions: Record[]) => Record[]) {
  */
 export function lock(env: NodeJS.ProcessEnv, options: { origin: string }) {
   const id = Crypto.createHash('sha256').update(options.origin).digest('hex').slice(0, 16)
-  return acquire(Path.join(Config.home(env), 'wallet', `session-${id}.lock`), { timeout: 30_000 })
-}
-
-/**
- * Creates the lock file `file` with this process's ID, and waits while a live process holds it.
- * Returns the function that removes it.
- *
- * @throws {Errors.CliError} With `E_RUNTIME`, when the lock stays taken for `options.timeout`.
- */
-function acquire(file: string, options: { timeout: number }) {
-  Fs.mkdirSync(Path.dirname(file), { mode: 0o700, recursive: true })
-  const deadline = Date.now() + options.timeout
-  for (;;) {
-    try {
-      Fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 })
-      return () => Fs.rmSync(file, { force: true })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
-    // A process that died while it held the lock leaves it behind.
-    if (!held(file)) Fs.rmSync(file, { force: true })
-    else if (Date.now() > deadline)
-      throw Errors.from(
-        'E_RUNTIME',
-        `Another tempo process holds ${file}. Wait for it to finish, then try again.`,
-      )
-    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
-  }
-}
-
-/** Returns whether a live process holds the lock file `file`. */
-function held(file: string) {
-  const pid = (() => {
-    try {
-      return Number(Fs.readFileSync(file, 'utf8'))
-    } catch {
-      return undefined
-    }
-  })()
-  if (pid === undefined) return false
-  // The holder writes its ID right after it creates the file.
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
-    const modified = Fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    return Date.now() - modified < 5_000
-  }
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
+  return Lock.acquire(Path.join(Config.home(env), 'wallet', `session-${id}.lock`), {
+    timeout: 30_000,
+  })
 }
 
 /** Returns the stored sessions on `chainId`, the most recently used first. */

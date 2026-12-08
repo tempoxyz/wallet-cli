@@ -3,6 +3,10 @@
  * `--dry-run`, the confirmation, `--idempotency-key`, and each refusal a user can reach.
  * @module
  */
+import * as Crypto from 'node:crypto'
+import * as Fs from 'node:fs'
+import * as Path from 'node:path'
+
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
 import * as Users from './Users.ts'
@@ -170,6 +174,29 @@ describe('send', () => {
     expect(other.exitCode).toBe(2)
     expect(other.json).toMatchObject({ code: 'E_USAGE' })
     expect(other.json.message).toMatch(/different amount/)
+  })
+
+  test('two runs with one key send once, while an expired record of the key awaits pruning', async () => {
+    const key = `race-${crypto.randomUUID()}`
+    const dir = Path.join(home, 'idempotency')
+    Fs.mkdirSync(dir, { recursive: true })
+    // A record older than 30 days, which each run prunes before it claims the key.
+    for (const from of [account, account.toLowerCase()]) {
+      const id = Crypto.createHash('sha256')
+        .update(JSON.stringify([1337, from, key]))
+        .digest('hex')
+      const file = Path.join(dir, `${id}.json`)
+      Fs.writeFileSync(file, '{}')
+      const old = new Date(Date.now() - 31 * 86_400_000)
+      Fs.utimesSync(file, old, old)
+    }
+    const before = Number(await balance(home, 'alphaUSD'))
+    const args = ['wallet', 'send', '0.5', 'alphaUSD', recipient, '--idempotency-key', key, '--yes']
+    const runs = await Promise.all([Cli.run(args, { home }), Cli.run(args, { home })])
+
+    expect(runs.filter((run) => run.json.status === 'success')).toHaveLength(1)
+    // The fee comes out of alphaUSD too, so the balance drops by a little more than one transfer.
+    expect(Number(await balance(home, 'alphaUSD'))).toBeCloseTo(before - 0.5, 2)
   })
 
   test('refuses an empty --idempotency-key, and sends nothing', async () => {

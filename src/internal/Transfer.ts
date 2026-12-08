@@ -11,6 +11,7 @@ import * as Path from 'node:path'
 import * as Config from './Config.ts'
 import * as Context from './Context.ts'
 import * as Errors from './Errors.ts'
+import * as Lock from './Lock.ts'
 import * as Network from './Network.ts'
 import * as Process from './Process.ts'
 import * as Rpc from './Rpc.ts'
@@ -422,7 +423,6 @@ async function claim(
     throw Errors.usage('The idempotency key must be 1 to 255 characters.')
   const dir = Path.join(Config.home(context.env), 'idempotency')
   await Fs.mkdir(dir, { mode: 0o700, recursive: true })
-  await prune(dir)
 
   const id = Crypto.createHash('sha256')
     .update(JSON.stringify([context.network.chainId, options.account, options.key]))
@@ -438,12 +438,25 @@ async function claim(
     result: null,
     status: 'submitting',
   }
+  // The lock keeps `prune` from deleting a claim that another run makes at the same time.
+  const release = Lock.acquire(Path.join(dir, '.lock'), { timeout: 10_000 })
   try {
+    await prune(dir)
     // The exclusive create lets one of several runs with the same key claim it.
-    await Fs.writeFile(path, JSON.stringify(entry, null, 2), { flag: 'wx', mode: 0o600 })
+    const handle = await Fs.open(path, 'wx', 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(entry, null, 2))
+      // The claim reaches the disk before the transfer is sent, so a crash cannot lose it.
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await syncDirectory(dir)
     return { entry, path }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  } finally {
+    release()
   }
 
   const recorded = JSON.parse(await Fs.readFile(path, 'utf8')) as KeyRecord
@@ -485,10 +498,19 @@ async function save(path: string, entry: KeyRecord) {
   await Fs.writeFile(path, JSON.stringify(entry, null, 2), { mode: 0o600 }).catch(() => undefined)
 }
 
+/** Flushes the entries of the directory `dir` to disk. A platform without directory sync skips it. */
+async function syncDirectory(dir: string) {
+  const handle = await Fs.open(dir, 'r').catch(() => undefined)
+  if (!handle) return
+  await handle.sync().catch(() => undefined)
+  await handle.close()
+}
+
 /** Deletes the records older than 30 days, so their keys are free again. */
 async function prune(dir: string) {
   const cutoff = Date.now() - recordDays * 86_400_000
   for (const name of await Fs.readdir(dir)) {
+    if (!name.endsWith('.json')) continue
     const file = Path.join(dir, name)
     const stat = await Fs.stat(file).catch(() => undefined)
     if (stat && stat.mtimeMs < cutoff) await Fs.rm(file, { force: true })
