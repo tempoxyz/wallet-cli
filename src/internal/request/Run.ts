@@ -254,7 +254,11 @@ export async function execute(options: execute.Options) {
           network: network.name,
           payer: payer.account,
           token: Offers.token(offer),
-          txHash: (receipt.reference as string | undefined) ?? null,
+          // The merchant writes the receipt, so only a value shaped as a transaction hash counts.
+          txHash:
+            typeof receipt.reference === 'string' && /^0x[0-9a-fA-F]{64}$/.test(receipt.reference)
+              ? receipt.reference
+              : null,
         }
       : undefined
     await deliver({ flags, paid: true, payer, payment, plan, response, started, target })

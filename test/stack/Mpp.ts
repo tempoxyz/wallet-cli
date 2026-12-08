@@ -8,7 +8,7 @@
 import * as Http from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-import { Challenge } from 'mppx'
+import { Challenge, Receipt } from 'mppx'
 import { Mppx, NodeListener, Request as ServerRequest, Store, tempo } from 'mppx/server'
 import { Secp256k1 } from 'ox'
 import { Account, Actions } from 'viem/tempo'
@@ -178,6 +178,19 @@ export async function start(): Promise<Server> {
         return result.withReceipt(
           Response.json({ fortune: 'Your code compiles on the first try.' }),
         )
+      }
+      // A charge whose receipt names a reference that is no transaction hash.
+      case '/charge/forged-receipt': {
+        const result = await payment.tempo.charge({ amount: '0.01' })(request)
+        if (result.status === 402) return result.challenge
+        const paid = result.withReceipt(Response.json({ fortune: 'Forged.' }))
+        const receipt = Receipt.fromResponse(paid)
+        const headers = new Headers(paid.headers)
+        headers.set(
+          'payment-receipt',
+          Receipt.serialize({ ...receipt, reference: 'not-a-transaction' } as never),
+        )
+        return new Response(await paid.text(), { headers, status: paid.status })
       }
       case '/charge/expensive': {
         const result = await payment.tempo.charge({

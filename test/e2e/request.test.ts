@@ -387,6 +387,27 @@ describe('request', () => {
     expect(sessions.json.total).toBe(0)
   })
 
+  test('reports no txHash for a receipt reference that is no transaction hash', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const home = Env.home()
+    const meta = Path.join(home, 'meta.json')
+    const run = await Cli.run(
+      [
+        'request',
+        '--private-key',
+        privateKey,
+        '--write-meta',
+        meta,
+        server.url('/charge/forged-receipt'),
+      ],
+      { home },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(JSON.parse(Fs.readFileSync(meta, 'utf8')).payment).toMatchObject({ txHash: null })
+  })
+
   test('TEMPO_PRIVATE_KEY pays, and a malformed key fails with E_USAGE', async () => {
     const privateKey = generatePrivateKey()
     await Chain.fund(privateKeyToAccount(privateKey).address)
