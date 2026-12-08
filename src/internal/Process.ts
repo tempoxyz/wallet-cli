@@ -4,7 +4,7 @@
  * @module
  */
 import * as ChildProcess from 'node:child_process'
-import * as Readline from 'node:readline/promises'
+import * as Fs from 'node:fs/promises'
 
 import * as Errors from './Errors.ts'
 
@@ -21,13 +21,18 @@ export function interactive() {
 export async function confirm(message: string, options: { yes?: boolean | undefined } = {}) {
   if (options.yes) return
   if (!interactive()) throw Errors.usage(`${message} Pass --yes to confirm without a terminal.`)
-  const prompt = Readline.createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    const answer = await prompt.question(`${message} [y/N] `)
-    if (!/^y(es)?$/i.test(answer.trim())) throw Errors.usage('Cancelled.')
-  } finally {
-    prompt.close()
-  }
+  process.stderr.write(`${message} [y/N] `)
+  // A terminal in canonical mode returns one line per read. Every runtime of the CLI opens files.
+  const terminal = await Fs.open('/dev/tty', 'r')
+  const answer = await (async () => {
+    try {
+      const { buffer, bytesRead } = await terminal.read(Buffer.alloc(256), 0, 256)
+      return buffer.subarray(0, bytesRead).toString('utf8')
+    } finally {
+      await terminal.close()
+    }
+  })()
+  if (!/^y(es)?$/i.test(answer.trim())) throw Errors.usage('Cancelled.')
 }
 
 /** Writes a line of progress to stderr, which keeps stdout for the command's result. */
