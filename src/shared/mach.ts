@@ -12,6 +12,22 @@ export function machToken(chain: number) {
   return deployment.token;
 }
 
+/**
+ * MACH minters by chain (tempoxyz/mach `deployments/mainnet-minter.json` and
+ * `deployments/moderato-minter.json`). A minter sells MACH exactly 1:1 for the USD stablecoins it
+ * accepts, absorbing the DEX spread itself, through the stablecoin DEX's own quote and swap calls, so buying MACH sends the DEX's approve and call to it instead.
+ * MACH is only ever its output.
+ */
+const machMinters: Partial<Record<number, `0x${string}`>> = {
+  4217: "0x8ADf65790eDBF8e0f576B3cC7fBFC7641ab6603B",
+  42431: "0x1A8e60863F8FE6E3fa7d2650A5235FcCb354788C",
+};
+
+/** The minter that sells MACH on this chain, or undefined where MACH cannot be bought by swap. */
+export function machMinter(chain: number) {
+  return machMinters[chain]?.toLowerCase() as `0x${string}` | undefined;
+}
+
 export function machFundingToken(chain: number) {
   if (chain !== 4217)
     throw usageError(`MACH funding is not supported on chain ${chain}; use mainnet (4217)`);

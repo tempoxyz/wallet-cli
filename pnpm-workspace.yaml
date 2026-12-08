@@ -3,7 +3,7 @@ overrides:
   esbuild: 0.28.2
   # One mppx in the install and the bundle: accounts' mppx peer resolves to it. machine-fetch's
   # optional mppx peer is unused: the CLI imports no machine-fetch/mppx.
-  mppx: 0.13.6
+  mppx: 0.22.7
   source-map-js: 1.2.2
   tar: 7.5.22
   tinypool: 2.1.2
@@ -27,7 +27,7 @@ minimumReleaseAgeExclude:
   - accounts@0.21.0
   - incur@0.7.1
   - machine-fetch@0.6.0
-  - mppx@0.13.6
+  - mppx@0.22.7
   - viem@2.57.1
 
 patchedDependencies:

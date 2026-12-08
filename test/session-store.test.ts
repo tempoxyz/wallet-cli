@@ -7,6 +7,8 @@ import { listSessions } from "../src/commands/sessions/list.js";
 import {
   deleteSessionRecord,
   ensureChannelsTable,
+  findReusableSessions,
+  markSessionInvalidated,
   readSessionRecordsByOrigin,
   updateSessionReceipt,
   upsertSessionRecord,
@@ -69,6 +71,7 @@ const channelColumns = [
   "descriptor_json",
   "escrow_contract",
   "grace_ready_at",
+  "invalidated_at",
   "last_used_at",
   "origin",
   "payee",
@@ -118,9 +121,35 @@ describe("channels store initialization", () => {
     for (const record of records)
       expect(record).toMatchObject({
         accepted_cumulative: 0n,
+        invalidated_at: 0,
         server_spent: 0n,
         session_protocol: "v1",
       });
+  });
+
+  it("excludes invalidated channels from reuse while keeping them visible for listing", async () => {
+    await useTempHome();
+    await upsertSessionRecord(session());
+    await upsertSessionRecord(session({ channel_id: otherChannelId, last_used_at: 2 }));
+
+    await markSessionInvalidated(otherChannelId);
+
+    const reusable = await findReusableSessions({
+      authorizedSigner: testAccessKey,
+      chainId: 4217,
+      escrowContract: "0x0000000000000000000000000000000000000001",
+      origin,
+      payee: testWallet2,
+      payer: testWallet,
+      token: usdc,
+    });
+    expect(reusable.map((record) => record.channel_id)).toEqual([channelId]);
+
+    const stored = await readSessionRecordsByOrigin(origin);
+    expect(stored).toHaveLength(2);
+    expect(
+      stored.find((record) => record.channel_id === otherChannelId)?.invalidated_at,
+    ).toBeGreaterThan(0);
   });
 });
 

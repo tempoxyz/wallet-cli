@@ -5,10 +5,25 @@ import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import type { PaymentReceipt } from "../payment/receipt.js";
-import { usageError } from "../shared/errors.js";
+import { networkError, usageError } from "../shared/errors.js";
 import { responseBodyNetworkError } from "./fetch.js";
 import { privateKeyFlagWarning, type privateKeySigner } from "./identity.js";
 import type { RequestOptions } from "./options.js";
+
+const crByte = 0x0d;
+const lfByte = 0x0a;
+const maxRetainedSseBufferBytes = 64 * 1024;
+
+/** Maximum UTF-8 byte length of a single SSE line (excluding CR/LF terminators). */
+export const maxSseLineBytes = 1024 * 1024;
+
+/** Maximum UTF-8 byte length of accumulated `data:` payload bytes in a single SSE event. */
+export const maxSseEventBytes = 4 * 1024 * 1024;
+
+export type SseLimits = {
+  maxLineBytes?: number | undefined;
+  maxEventBytes?: number | undefined;
+};
 
 async function* readResponseBody(
   body: ReadableStream<Uint8Array>,
@@ -39,6 +54,7 @@ export async function writeResponseBody(
   options: RequestOptions,
   stdout: Pick<NodeJS.WriteStream, "write">,
   method: string,
+  sseLimits?: SseLimits,
 ) {
   const outputPath =
     options.output ?? (options.remoteName ? remoteNamePath(options.url) : undefined);
@@ -59,15 +75,20 @@ export async function writeResponseBody(
         throw error;
       }
       await pipeline(
-        (options) => sseToNdjson(response, headerText, options?.signal),
+        (options) => sseToNdjson(response, headerText, options?.signal, sseLimits),
         createWriteStream(outputPath),
       );
     } else if (stdout instanceof Writable) {
-      await pipeline((options) => sseToNdjson(response, headerText, options?.signal), stdout, {
-        end: false,
-      });
+      await pipeline(
+        (options) => sseToNdjson(response, headerText, options?.signal, sseLimits),
+        stdout,
+        {
+          end: false,
+        },
+      );
     } else {
-      for await (const chunk of sseToNdjson(response, headerText)) write(stdout, chunk);
+      for await (const chunk of sseToNdjson(response, headerText, undefined, sseLimits))
+        await write(stdout, chunk);
     }
     return;
   }
@@ -161,61 +182,167 @@ export function remoteNamePath(value: string) {
   return name;
 }
 
-async function* sseToNdjson(response: Response, headerText: string, signal?: AbortSignal) {
+export async function* sseToNdjson(
+  response: Response,
+  headerText: string,
+  signal?: AbortSignal,
+  limits?: SseLimits,
+) {
   if (!response.body) {
     if (headerText) yield headerText;
     return;
   }
+  const maxLineBytes = limits?.maxLineBytes ?? maxSseLineBytes;
+  const maxEventBytes = limits?.maxEventBytes ?? maxSseEventBytes;
   const reader = response.body.getReader();
   const cancel = () => void reader.cancel(signal?.reason).catch(() => undefined);
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
-  const decoder = new TextDecoder();
-  let pending = "";
+  const firstLineDecoder = new TextDecoder();
+  const lineDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const utf8Encoder = new TextEncoder();
+  let isFirstLine = true;
+  let pendingBuffer: Uint8Array | undefined;
+  let pendingBytes = 0;
   let skipLeadingLf = false;
   let eventName = "data";
-  let data: string[] = [];
+  let eventBuffer: Uint8Array | undefined;
+  let eventBytes = 0;
+  let hasData = false;
   try {
     if (headerText) yield headerText;
     while (true) {
       const { value, done } = await reader.read();
-      pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
-      while (true) {
+      if (done) break;
+      let offset = 0;
+      while (offset < value.byteLength) {
         if (skipLeadingLf) {
-          if (pending.length === 0) break;
-          if (pending[0] === "\n") pending = pending.slice(1);
           skipLeadingLf = false;
+          if (value[offset] === lfByte) {
+            offset++;
+            continue;
+          }
         }
-        const boundary = pending.search(/[\r\n]/);
-        if (boundary < 0) break;
-        const line = pending.slice(0, boundary);
-        skipLeadingLf = pending[boundary] === "\r";
-        pending = pending.slice(boundary + 1);
+        const remaining = maxLineBytes - pendingBytes;
+        const scanEnd = Math.min(value.byteLength, offset + remaining + 1);
+        let boundary = -1;
+        for (let i = offset; i < scanEnd; i++) {
+          const byte = value[i];
+          if (byte === crByte || byte === lfByte) {
+            boundary = i;
+            break;
+          }
+        }
+        if (boundary < 0) {
+          const chunkBytes = value.byteLength - offset;
+          const nextPendingBytes = pendingBytes + chunkBytes;
+          if (nextPendingBytes > maxLineBytes)
+            throw networkError(`SSE line exceeded maximum size of ${maxLineBytes} bytes`);
+          pendingBuffer = ensureByteCapacity(
+            pendingBuffer,
+            pendingBytes,
+            nextPendingBytes,
+            maxLineBytes,
+          );
+          pendingBuffer.set(value.subarray(offset), pendingBytes);
+          pendingBytes = nextPendingBytes;
+          break;
+        }
+        const tail = value.subarray(offset, boundary);
+        let lineBytes: Uint8Array;
+        if (pendingBytes === 0) {
+          lineBytes = tail;
+        } else {
+          if (tail.byteLength > 0) {
+            const totalLineBytes = pendingBytes + tail.byteLength;
+            pendingBuffer = ensureByteCapacity(
+              pendingBuffer,
+              pendingBytes,
+              totalLineBytes,
+              maxLineBytes,
+            );
+            pendingBuffer.set(tail, pendingBytes);
+            pendingBytes = totalLineBytes;
+          }
+          lineBytes = pendingBuffer!.subarray(0, pendingBytes);
+          pendingBytes = 0;
+        }
+        skipLeadingLf = value[boundary] === crByte;
+        offset = boundary + 1;
+
+        const line = (isFirstLine ? firstLineDecoder : lineDecoder).decode(lineBytes);
+        isFirstLine = false;
+        if (pendingBuffer && pendingBuffer.byteLength > maxRetainedSseBufferBytes)
+          pendingBuffer = undefined;
         if (line === "") {
-          if (data.length > 0)
-            yield `${JSON.stringify({ event: eventName, data: parseSseData(data.join("\n")), ts: new Date().toISOString() })}\n`;
+          if (hasData) {
+            const payload =
+              eventBytes > 0 && eventBuffer
+                ? lineDecoder.decode(eventBuffer.subarray(0, eventBytes))
+                : "";
+            yield `${JSON.stringify({ event: eventName, data: parseSseData(payload), ts: new Date().toISOString() })}\n`;
+          }
           eventName = "data";
-          data = [];
+          hasData = false;
+          eventBytes = 0;
+          if (eventBuffer && eventBuffer.byteLength > maxRetainedSseBufferBytes)
+            eventBuffer = undefined;
         } else {
           const separator = line.indexOf(":");
           const field = separator < 0 ? line : line.slice(0, separator);
           const raw = separator < 0 ? "" : line.slice(separator + 1);
-          const value = raw.startsWith(" ") ? raw.slice(1) : raw;
-          if (field === "event") eventName = value || "data";
-          else if (field === "data") data.push(value);
+          const fieldValue = raw.startsWith(" ") ? raw.slice(1) : raw;
+          if (field === "event") eventName = fieldValue || "data";
+          else if (field === "data") {
+            const valueBytes = Buffer.byteLength(fieldValue, "utf8");
+            const nextEventBytes = eventBytes + (hasData ? 1 : 0) + valueBytes;
+            if (nextEventBytes > maxEventBytes)
+              throw networkError(`SSE event exceeded maximum size of ${maxEventBytes} bytes`);
+            if (nextEventBytes > 0) {
+              eventBuffer = ensureByteCapacity(
+                eventBuffer,
+                eventBytes,
+                nextEventBytes,
+                maxEventBytes,
+              );
+              if (hasData) eventBuffer[eventBytes++] = lfByte;
+              if (valueBytes > 0) {
+                const { written } = utf8Encoder.encodeInto(
+                  fieldValue,
+                  eventBuffer.subarray(eventBytes, nextEventBytes),
+                );
+                eventBytes += written;
+              }
+            }
+            hasData = true;
+          }
         }
       }
       // SSE dispatches only events terminated by a blank line.
-      if (done) break;
     }
   } finally {
     signal?.removeEventListener("abort", cancel);
     try {
-      await reader.cancel();
+      await reader.cancel().catch(() => undefined);
     } finally {
       reader.releaseLock();
     }
   }
+}
+
+function ensureByteCapacity(
+  current: Uint8Array | undefined,
+  usedBytes: number,
+  neededBytes: number,
+  maxBytes: number,
+) {
+  if (current && current.byteLength >= neededBytes) return current;
+  const initial = Math.min(maxBytes, 4096);
+  const doubled = current ? current.byteLength * 2 : initial;
+  const nextSize = Math.min(maxBytes, Math.max(doubled, neededBytes));
+  const next = new Uint8Array(nextSize);
+  if (current && usedBytes > 0) next.set(current.subarray(0, usedBytes));
+  return next;
 }
 
 function parseSseData(data: string) {
