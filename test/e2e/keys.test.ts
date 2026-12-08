@@ -178,12 +178,18 @@ describe('login --name', () => {
 })
 
 describe('a named access key of an earlier login', () => {
-  test('signs nothing for the account of a new login', async () => {
+  test('signs nothing for the account of a new login, and keys list reads it on its own account', async () => {
     const own = Env.home()
     const earlier = await Users.login({ args: ['--limit', '10:pathUSD'], home: own, name: 'first' })
     const running = Cli.start(['wallet', 'keys', 'create', 'agent', '--no-browser'], { home: own })
     await Users.approveCode(running, { name: 'create-agent-earlier', user: earlier.user })
     expect((await running.done).exitCode).toBe(0)
+    // The chain registers the access key with its first transaction.
+    const sent = await Cli.run(
+      ['wallet', 'send', '0.1', 'pathUSD', recipient, '--yes', '--key', 'agent'],
+      { home: own },
+    )
+    expect(sent.exitCode, sent.stdout + sent.stderr).toBe(0)
     await Users.login({ args: ['--force'], home: own, name: 'second' })
 
     const run = await Cli.run(
@@ -196,6 +202,11 @@ describe('a named access key of an earlier login', () => {
     expect(run.json.message.toLowerCase()).toContain(
       `acts for ${earlier.account.toLowerCase()}, not for the account of this login`,
     )
+    // keys list reads the access key on its own account, where the chain registered it.
+    const listed = await Cli.run(['wallet', 'keys', 'list'], { home: own })
+    expect(listed.json.keys.find((key: { name: string }) => key.name === 'agent')).toMatchObject({
+      published: true,
+    })
   })
 })
 

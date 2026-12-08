@@ -32,14 +32,15 @@ export default Cli.command({
   }),
   async run(c) {
     const context = Context.from(c)
-    const account = Context.account(await Context.session(context))
+    await Context.session(context)
     const accounts = await context.accounts()
     const entries = await Keys.list(accounts.config.store as never)
 
     const states = await Promise.all(
       entries.map((entry) =>
+        // An access key of an earlier login acts for its own account, so the chain holds it there.
         Rpc.accessKey(context.network, {
-          account,
+          account: entry.account,
           address: entry.address,
           tokens: entry.limits.map((limit) => limit.token),
         }),
