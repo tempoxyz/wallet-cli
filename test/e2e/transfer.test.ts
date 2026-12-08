@@ -1,0 +1,170 @@
+/**
+ * `tempo wallet transfer`, the earlier CLI's deprecated name: `send` for a token transfer, and
+ * `--mach` for an MPP challenge paid in MACH. MACH has no deployment on the local chain, so
+ * `--mach` reads testnet challenges with the stack's chain ID unset. A preview and a refusal read
+ * nothing from the chain.
+ * @module
+ */
+import { Challenge } from 'mppx'
+
+import * as Cli from './Cli.ts'
+import * as Env from './Env.ts'
+
+// The stack's chain ID replaces testnet's, which has MACH.
+const testnet = { TEMPO_CHAIN_ID: '' }
+
+/** Returns a `WWW-Authenticate` value of a MACH charge of `amount` base units on testnet. */
+async function challenge(amount: string) {
+  const { machineTokenDeployments } = await import('mppx/tempo')
+  const token = (machineTokenDeployments as Record<number, { token: string }>)[42431]!.token
+  return Challenge.serialize(
+    Challenge.from({
+      id: 'challenge-1',
+      intent: 'charge',
+      method: 'tempo',
+      realm: 'api.example.com',
+      request: {
+        amount,
+        currency: token,
+        methodDetails: { chainId: 42431 },
+        recipient: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+      },
+    } as never),
+  )
+}
+
+describe('transfer', () => {
+  test('a token transfer is send under its former name', async () => {
+    const home = Env.home()
+    const args = ['1', 'pathUSD', '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', '--dry-run']
+    const [transfer, send] = await Promise.all([
+      Cli.run(['wallet', 'transfer', ...args], { home }),
+      Cli.run(['wallet', 'send', ...args], { home }),
+    ])
+
+    expect(transfer.exitCode).toBe(send.exitCode)
+    expect(transfer.json).toEqual(send.json)
+  })
+
+  test('fails with E_USAGE for a token transfer without its arguments', async () => {
+    const run = await Cli.run(['wallet', 'transfer', '1'], { home: Env.home() })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message:
+        'A token transfer takes an amount, a token, and a recipient. Run `tempo wallet send <amount> <token> <to>`.',
+    })
+  })
+
+  test('fails with E_USAGE for --credits, which Tempo ID does not hold', async () => {
+    const run = await Cli.run(['wallet', 'transfer', '--credits'], { home: Env.home() })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json.message).toMatch(/^MPP Credits were a feature of the wallet.tempo app/)
+  })
+
+  test('fails with E_USAGE for --mach without a challenge, and on a chain without MACH', async () => {
+    const home = Env.home()
+    const [missing, local] = await Promise.all([
+      Cli.run(['wallet', 'transfer', '--mach'], { home }),
+      Cli.run(['wallet', 'transfer', '--mach', '--mpp-challenge', await challenge('1500000')], {
+        home,
+      }),
+    ])
+
+    expect(missing.json).toMatchObject({
+      code: 'E_USAGE',
+      message: 'MACH pays an MPP challenge. Pass --mpp-challenge or --mpp-challenge-file.',
+    })
+    expect(local.json).toMatchObject({
+      code: 'E_USAGE',
+      message: 'MACH has no deployment on local.',
+    })
+  })
+
+  test('--mach --dry-run previews the charge of a challenge, and of a captured response', async () => {
+    const home = Env.home()
+    const header = await challenge('1500000')
+    const [flag, file] = await Promise.all([
+      Cli.run(
+        ['wallet', 'transfer', '--mach', '--dry-run', '-n', 'testnet', '--mpp-challenge', header],
+        { env: testnet, home },
+      ),
+      (async () => {
+        const path = `${home}/challenge.txt`
+        await (
+          await import('node:fs/promises')
+        ).writeFile(path, `HTTP/1.1 402 Payment Required\r\nWWW-Authenticate: ${header}\r\n\r\n`)
+        return Cli.run(
+          [
+            'wallet',
+            'transfer',
+            '--mach',
+            '--dry-run',
+            '-n',
+            'testnet',
+            '--max-spend',
+            '2',
+            '--mpp-challenge-file',
+            path,
+          ],
+          { env: testnet, home },
+        )
+      })(),
+    ])
+
+    expect(flag.exitCode, flag.stdout + flag.stderr).toBe(0)
+    expect(flag.json).toMatchInlineSnapshot(`
+      {
+        "amount": "1.5",
+        "chainId": 42431,
+        "challengeId": "challenge-1",
+        "dryRun": true,
+        "hash": null,
+        "maxSpend": null,
+        "network": "testnet",
+        "rawAmount": "1500000",
+        "settlementCurrency": "0x20c000000000000000000000f37de3740adec032",
+        "token": "MACH",
+        "wallet": null,
+      }
+    `)
+    expect(file.json).toMatchObject({ amount: '1.5', maxSpend: '2' })
+  })
+
+  test('--mach refuses a charge above the spending cap, and a charge without a cap', async () => {
+    const home = Env.home()
+    const header = await challenge('1500000')
+    const [above, uncapped] = await Promise.all([
+      Cli.run(
+        [
+          'wallet',
+          'transfer',
+          '--mach',
+          '-n',
+          'testnet',
+          '--max-spend',
+          '1',
+          '--mpp-challenge',
+          header,
+        ],
+        { env: testnet, home },
+      ),
+      Cli.run(['wallet', 'transfer', '--mach', '-n', 'testnet', '--mpp-challenge', header], {
+        env: { ...testnet, TEMPO_MAX_SPEND: '' },
+        home,
+      }),
+    ])
+
+    expect(above.json).toMatchObject({
+      code: 'E_LIMIT_EXCEEDED',
+      message:
+        'The charge costs 1.5 MACH, more than the spending cap of 1. To allow it, pass --max-spend 1.5.',
+    })
+    expect(uncapped.json).toMatchObject({
+      code: 'E_USAGE',
+      message: 'MACH needs a spending cap. Pass --max-spend, or set TEMPO_MAX_SPEND.',
+    })
+  })
+})

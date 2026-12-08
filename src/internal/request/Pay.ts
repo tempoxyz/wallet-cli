@@ -106,9 +106,20 @@ export async function receipt(response: Response) {
 /** Pays the charge `offer` with `payer`, and returns the response to the paid request. */
 export async function charge(
   payer: Payer,
-  options: { init: RequestInit; maxSpend: string; offer: Offers.Offer; url: string },
+  options: {
+    /** The app identifier whose fingerprint the transfer memo carries. Defaults to `tempo-cli`. */
+    clientId?: string | undefined
+    init: RequestInit
+    maxSpend: string
+    /** Who broadcasts the transfer: the endpoint (`pull`) or the CLI (`push`). Defaults to `pull`. */
+    mode?: 'pull' | 'push' | undefined
+    offer: Offers.Offer
+    url: string
+  },
 ) {
   const mpp = payer.accounts.mpp({
+    ...(options.clientId ? { clientId: options.clientId } : {}),
+    ...(options.mode ? { mode: options.mode } : {}),
     maxAmount: options.maxSpend,
     // The CLI selected the offer, so the payer pays only that one.
     orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) =>
