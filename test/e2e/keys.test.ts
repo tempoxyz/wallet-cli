@@ -177,6 +177,28 @@ describe('login --name', () => {
   })
 })
 
+describe('a named access key of an earlier login', () => {
+  test('signs nothing for the account of a new login', async () => {
+    const own = Env.home()
+    const earlier = await Users.login({ args: ['--limit', '10:pathUSD'], home: own, name: 'first' })
+    const running = Cli.start(['wallet', 'keys', 'create', 'agent', '--no-browser'], { home: own })
+    await Users.approveCode(running, { name: 'create-agent-earlier', user: earlier.user })
+    expect((await running.done).exitCode).toBe(0)
+    await Users.login({ args: ['--force'], home: own, name: 'second' })
+
+    const run = await Cli.run(
+      ['wallet', 'send', '0.1', 'pathUSD', recipient, '--yes', '--key', 'agent'],
+      { home: own },
+    )
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({ code: 'E_USAGE' })
+    expect(run.json.message.toLowerCase()).toContain(
+      `acts for ${earlier.account.toLowerCase()}, not for the account of this login`,
+    )
+  })
+})
+
 describe('keys update', () => {
   test('replaces the access key with one of the new limit, approved on the device page', async () => {
     const before = await entry('claude')

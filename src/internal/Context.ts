@@ -121,6 +121,16 @@ export async function signer(context: Context) {
     throw Errors.usage(
       `The access key "${name}" signs elsewhere: this machine holds only its public key. Run the command where its private key lives.`,
     )
+  // An access key of an earlier login can act for another account than the session's.
+  if (entry.account.toLowerCase() !== account(current).toLowerCase())
+    throw Errors.usage(
+      `The access key "${name}" acts for ${entry.account}, not for the account of this login. Revoke it, or log in to that account.`,
+      {
+        cta: [
+          { command: `keys revoke ${name} --local`, description: 'Remove it from this machine' },
+        ],
+      },
+    )
   if (entry.chainId !== context.network.chainId)
     throw Errors.usage(
       `The access key "${name}" acts on chain ${entry.chainId}, not on ${context.network.name}. Pass the network it was created on.`,

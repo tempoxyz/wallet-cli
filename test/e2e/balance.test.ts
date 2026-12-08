@@ -26,6 +26,19 @@ describe('balance', () => {
     for (const balance of run.json.balances) expect(Number(balance.amount)).toBeGreaterThan(0)
   })
 
+  test('names no credential of the RPC URL when the node fails', async () => {
+    const key = 'abcdefghijklmnopqrstuvwxyz123456'
+    // Nothing listens on port 9 of the loopback address, so the read fails.
+    const run = await Cli.run(['wallet', 'balance'], {
+      env: { TEMPO_RPC_URL: `http://127.0.0.1:9/v2/${key}?token=secret` },
+      home,
+    })
+
+    expect(run.exitCode).not.toBe(0)
+    expect(run.stdout + run.stderr).not.toContain(key)
+    expect(run.stdout + run.stderr).not.toContain('secret')
+  })
+
   test('--token reads one token, by symbol or by address', async () => {
     const symbol = await Cli.run(['wallet', 'balance', '--token', 'pathusd'], { home })
     const address = await Cli.run(

@@ -175,15 +175,33 @@ export async function normalize(error: unknown): Promise<CliError> {
     return from('E_USAGE', error.message)
   }
 
-  const message = error instanceof Error ? error.message : String(error)
+  // A node's error quotes the RPC URL, which can hold a provider's credential.
+  const message = (error instanceof Error ? error.message : String(error)).replace(
+    /https?:\/\/[^\s"'<>()]+/g,
+    redact,
+  )
   if (
     error instanceof TypeError &&
     /fetch failed|ECONNREFUSED|ENOTFOUND/i.test(
       `${message} ${String((error as { cause?: unknown }).cause)}`,
     )
   )
-    return from('E_NETWORK', `${message}. Check the network connection and the RPC URL.`, {
-      cause: error,
-    })
-  return from('E_RUNTIME', message, { cause: error })
+    return from('E_NETWORK', `${message}. Check the network connection and the RPC URL.`)
+  // No cause: incur adds the cause's message, which holds the URL unredacted.
+  return from('E_RUNTIME', message)
+}
+
+/** Returns `url` with any credential in its user, password, or query replaced by `***`. */
+export function redact(url: string) {
+  try {
+    const parsed = new URL(url)
+    if (parsed.username) parsed.username = '***'
+    if (parsed.password) parsed.password = '***'
+    for (const key of [...parsed.searchParams.keys()]) parsed.searchParams.set(key, '***')
+    // A path segment of 20 or more URL-safe characters is an API key in most providers' URLs.
+    parsed.pathname = parsed.pathname.replace(/\/[A-Za-z0-9_-]{20,}/g, '/***')
+    return parsed.toString()
+  } catch {
+    return '***'
+  }
 }

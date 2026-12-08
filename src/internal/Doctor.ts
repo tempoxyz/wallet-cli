@@ -11,7 +11,7 @@ import * as Path from 'node:path'
 
 import * as Config from './Config.ts'
 import type * as Context from './Context.ts'
-import type * as Errors from './Errors.ts'
+import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
 import * as Process from './Process.ts'
 import * as Rpc from './Rpc.ts'
@@ -158,7 +158,7 @@ function checkConfig(env: NodeJS.ProcessEnv): Finding {
 /** Checks that the node answers on the network's chain, and that the local clock agrees with its latest block. */
 async function checkRpc(context: Context.Context): Promise<Finding[]> {
   const { network } = context
-  const url = Config.redact(network.rpcUrl)
+  const url = Errors.redact(network.rpcUrl)
   const cta = { command: 'config unset rpc-url --yes', description: 'Use the default RPC URL' }
   const served = await Rpc.probe(network.rpcUrl)
   if (!served)

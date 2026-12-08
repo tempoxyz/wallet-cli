@@ -102,7 +102,7 @@ export function parse(name: Key, value: string): string {
     throw Errors.usage(`"${value}" is no network. Pass ${settings.network.about}.`)
   }
   if (!URL.canParse(trimmed) || !/^https?:$/.test(new URL(trimmed).protocol))
-    throw Errors.usage(`"${redact(trimmed)}" is no rpc-url. Pass an http(s) URL.`)
+    throw Errors.usage(`"${Errors.redact(trimmed)}" is no rpc-url. Pass an http(s) URL.`)
   return trimmed
 }
 
@@ -161,11 +161,12 @@ export function effective(name: Key, options: effective.Options): Setting {
   if (name === 'network' && options.flag)
     return { source: 'flag', value: parse('network', options.flag) }
   const fromEnv = env[setting.env] ?? (name === 'network' ? env.TEMPO_WALLET_NETWORK : undefined)
-  if (fromEnv) return { source: 'env', value: name === 'rpc-url' ? redact(fromEnv) : fromEnv }
+  if (fromEnv)
+    return { source: 'env', value: name === 'rpc-url' ? Errors.redact(fromEnv) : fromEnv }
 
   if (name === 'rpc-url') {
     const saved = options.network ? config.rpcUrls?.[options.network] : undefined
-    if (saved) return { source: 'config', value: redact(saved) }
+    if (saved) return { source: 'config', value: Errors.redact(saved) }
     return { source: 'default', value: options.defaultRpcUrl ?? '' }
   }
   const saved = config[setting.field] as string | undefined
@@ -264,7 +265,7 @@ export async function save(options: save.Options): Promise<Config> {
     const action = value === undefined ? 'unset' : 'set'
     const scope = network && name === 'rpc-url' ? ` for ${network}` : ''
     const shown = (text: unknown) =>
-      typeof text !== 'string' ? 'nothing' : name === 'rpc-url' ? redact(text) : text
+      typeof text !== 'string' ? 'nothing' : name === 'rpc-url' ? Errors.redact(text) : text
     const message = `${action === 'set' ? 'Saving' : 'Removing'} ${name}${scope} changes what later commands use: ${shown(current)} becomes ${shown(value)}.`
     if (!Process.interactive()) {
       // An RPC URL can hold a credential, so the CTA names a placeholder in its place.
@@ -351,19 +352,4 @@ export function write(config: Config, options: { env?: NodeJS.ProcessEnv | undef
   const temporary = `${file}.${process.pid}.tmp`
   Fs.writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
   Fs.renameSync(temporary, file)
-}
-
-/** Returns `url` with any credential in its user, password, or query replaced by `***`. */
-export function redact(url: string) {
-  try {
-    const parsed = new URL(url)
-    if (parsed.username) parsed.username = '***'
-    if (parsed.password) parsed.password = '***'
-    for (const key of [...parsed.searchParams.keys()]) parsed.searchParams.set(key, '***')
-    // A path segment of 20 or more URL-safe characters is an API key in most providers' URLs.
-    parsed.pathname = parsed.pathname.replace(/\/[A-Za-z0-9_-]{20,}/g, '/***')
-    return parsed.toString()
-  } catch {
-    return '***'
-  }
 }
