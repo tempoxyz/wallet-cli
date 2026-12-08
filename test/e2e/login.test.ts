@@ -132,6 +132,25 @@ describe('logout', () => {
     expect(after.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
   })
 
+  test('--revoke without a session refuses, and keeps the access keys it cannot revoke', async () => {
+    const home = Env.home()
+    await Users.login({ fund: false, home, name: 'laptop' })
+    // The session ends, as one does after its expiry, and the named access keys stay.
+    const file = Path.join(home, 'id', 'store.local.json')
+    const store = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    for (const key of Object.keys(store)) if (key.startsWith('tempo-id:session:')) delete store[key]
+    Fs.writeFileSync(file, JSON.stringify(store))
+
+    const run = await Cli.run(['wallet', 'logout', '--revoke', '--yes'], { home })
+
+    expect(run.exitCode).not.toBe(0)
+    expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    expect(run.json.message).toContain('cannot revoke the access keys, and removes none')
+    expect(JSON.parse(Fs.readFileSync(file, 'utf8'))['tempo-wallet:keys']).toEqual(
+      store['tempo-wallet:keys'],
+    )
+  })
+
   test('cancels a pending login, so its approval signs nothing in', async () => {
     const home = Env.home()
     const pending = await Cli.run(['wallet', 'login', '--no-wait'], { home })

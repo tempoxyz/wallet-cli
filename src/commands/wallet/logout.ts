@@ -63,6 +63,12 @@ export default Cli.command({
         revoked: [],
       }
 
+    // Only the session's connection revokes on chain, so without it the access keys stay here.
+    if (c.options.revoke && !session)
+      throw Errors.notAuthenticated(
+        'The session ended, so logout cannot revoke the access keys, and removes none.',
+      )
+
     const result = await (async () => {
       if (!c.options.revoke || !session) return { remaining: [], revoked: [] }
       await Process.confirm(
