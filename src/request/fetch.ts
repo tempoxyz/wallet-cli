@@ -136,6 +136,7 @@ export async function fetchWithRetries(
       return result;
     } catch (error) {
       lastError = error;
+      if (error instanceof Errors.IncurError && !error.retryable) break;
       if (request.init.signal?.aborted || attempt + 1 >= attempts) break;
       try {
         await waitBeforeRetry(undefined, options, attempt, request.init.signal);
@@ -146,7 +147,7 @@ export async function fetchWithRetries(
     }
   }
 
-  // Redirect-limit refusals keep their code.
+  // Redirect refusals keep their code.
   if (lastError instanceof Errors.IncurError) throw lastError;
   throw transportError(lastError, request.init.method ?? "GET");
 }
@@ -169,10 +170,16 @@ export async function fetchWithRedirects(
 
     const location = response.headers.get("location");
     if (!location) return { request: current, response, crossedOrigin };
+    await response.body?.cancel().catch(() => undefined);
     if (redirects >= limit) throw networkError(`Too many redirects: exceeded ${limit}`);
 
     const nextUrl = new URL(location, current.url);
-    if (sameOriginOnly && nextUrl.origin !== new URL(current.url).origin)
+    if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:")
+      throw networkError(
+        `Refusing to follow redirect to unsupported URL scheme: ${nextUrl.protocol.replace(":", "")}`,
+      );
+    const crossOrigin = nextUrl.origin !== new URL(current.url).origin;
+    if (sameOriginOnly && crossOrigin)
       throw networkError("Refusing to forward a payment credential to another origin");
     if (nextUrl.origin !== initialOrigin) crossedOrigin ??= nextUrl.origin;
 
@@ -180,27 +187,54 @@ export async function fetchWithRedirects(
   }
 }
 
+// Headers safe to preserve across origins during redirect following.
+const crossOriginSafeHeaders = new Set([
+  "accept",
+  "accept-charset",
+  "accept-encoding",
+  "accept-language",
+  "accept-payment",
+  "if-range",
+  "range",
+  "user-agent",
+]);
+
 function redirectRequest(request: FetchPlan, status: number, location: string): FetchPlan {
   const nextUrl = new URL(location, request.url);
   const init = cloneRequestInit(request.init);
   const headers = new Headers(init.headers);
   const method = init.method?.toUpperCase() ?? "GET";
+  const crossOrigin = new URL(request.url).origin !== nextUrl.origin;
 
-  if (new URL(request.url).origin !== nextUrl.origin) {
-    headers.delete("authorization");
-    headers.delete("cookie");
-    headers.delete("proxy-authorization");
+  if (status === 301 || status === 302 || status === 303) {
+    if (method !== "GET" && method !== "HEAD") {
+      init.method = "GET";
+      delete init.body;
+      headers.delete("content-length");
+      headers.delete("content-type");
+    } else if (init.body !== undefined) {
+      delete init.body;
+      headers.delete("content-length");
+      headers.delete("content-type");
+    }
   }
 
-  if (
-    (status === 301 || status === 302 || status === 303) &&
-    method !== "GET" &&
-    method !== "HEAD"
-  ) {
-    init.method = "GET";
-    delete init.body;
-    headers.delete("content-length");
-    headers.delete("content-type");
+  const nextMethod = init.method?.toUpperCase() ?? "GET";
+
+  if (crossOrigin) {
+    if (init.body !== undefined && init.body !== null)
+      throw networkError(
+        `Refusing to forward request body across origins on HTTP ${status} redirect to ${nextUrl.origin}`,
+      );
+    if (!replaySafeMethods.has(nextMethod))
+      throw networkError(
+        `Refusing to forward ${nextMethod} request across origins on HTTP ${status} redirect to ${nextUrl.origin}`,
+      );
+    const headersToDelete: string[] = [];
+    for (const name of headers.keys()) {
+      if (!crossOriginSafeHeaders.has(name.toLowerCase())) headersToDelete.push(name);
+    }
+    for (const name of headersToDelete) headers.delete(name);
   }
 
   init.headers = headers;
