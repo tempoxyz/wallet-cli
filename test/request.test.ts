@@ -1098,16 +1098,17 @@ describe("request command", () => {
       currency,
       sessionProtocol: "v2",
     });
-    const unsupported = {
-      ...paymentChallenge({
+    // Written by hand: mppx serializes no challenge that selects another field than
+    // Payment-Authorization.
+    const unsupported = `${Challenge.serialize(
+      paymentChallenge({
         amount: "15000",
         id: "content-type",
         intent: "charge",
         chainId: 4217,
         currency,
       }),
-      header: "Content-Type",
-    };
+    )}, header="Content-Type"`;
     const supported = paymentChallenge({
       amount: "25000",
       id: "supported",
@@ -1115,9 +1116,9 @@ describe("request command", () => {
       chainId: 4217,
       currency,
     });
-    const header = [session, unsupported, supported]
-      .map((challenge) => Challenge.serialize(challenge))
-      .join(", ");
+    const header = [Challenge.serialize(session), unsupported, Challenge.serialize(supported)].join(
+      ", ",
+    );
 
     expect(
       chargeFallbackError(header, session, requestOptions("https://example.com"), "failed")
