@@ -333,7 +333,7 @@ describe("zero-amount Tempo proof realm ownership", () => {
     }
   });
 
-  it("keeps the Tempo proof refusal instead of falling over to an EVM offer", async () => {
+  it.each(["0", "00"])("refuses amount %s instead of paying on EVM", async (amount) => {
     const evmChallenge = Challenge.from({
       id: "evm-charge",
       realm: "other.example",
@@ -346,7 +346,7 @@ describe("zero-amount Tempo proof realm ownership", () => {
         methodDetails: { chainId: 8453 },
       },
     });
-    const header = [proofChallenge("target.example"), evmChallenge]
+    const header = [proofChallenge("target.example", { amount }), evmChallenge]
       .map(Challenge.serialize)
       .join(", ");
 
@@ -384,7 +384,9 @@ describe("zero-amount Tempo proof realm ownership", () => {
   it("selects a canonical zero-amount proof ahead of a non-canonical all-zero offer", async () => {
     const nonCanonical = proofChallenge("target.example", { id: "non-canonical", amount: "00" });
     const canonical = proofChallenge("target.example", { id: "canonical", amount: "0" });
-    const header = [nonCanonical, canonical].map(Challenge.serialize).join(", ");
+    const header = [nonCanonical, paidChargeChallenge("target.example"), canonical]
+      .map(Challenge.serialize)
+      .join(", ");
 
     const response = new Response("Payment Required", {
       status: 402,
@@ -424,6 +426,40 @@ describe("zero-amount Tempo proof realm ownership", () => {
     expect(io.stdout.text()).toBe("canonical ok");
     expect(receivedCredential).toBeDefined();
     expect(Credential.deserialize(receivedCredential!).challenge.id).toBe("canonical");
+  });
+
+  it("refuses a non-canonical zero-amount offer instead of selecting a later paid charge", async () => {
+    const header = [proofChallenge("local", { amount: "00" }), paidChargeChallenge("local")]
+      .map(Challenge.serialize)
+      .join(", ");
+    let requests = 0;
+    const server = await startServer((_req, res) => {
+      requests++;
+      res.writeHead(402, { "www-authenticate": header });
+      res.end();
+    });
+    const io = { stdout: capture(), stderr: capture() };
+    await expect(
+      runRequest(
+        [
+          "--private-key",
+          testPrivateKey2,
+          "--max-spend",
+          "1",
+          "--trust-proof-realm",
+          "local",
+          server.url(),
+        ],
+        io,
+      ),
+    ).rejects.toMatchObject({
+      code: "E_PAYMENT",
+      message: expect.stringContaining(
+        "Payment amount must be a canonical non-negative integer string",
+      ),
+    });
+    expect(requests).toBe(1);
+    expect(io.stderr.text()).toBe("");
   });
 
   it("prefers an owned or trusted zero-amount proof over an earlier foreign-realm proof without falling back to paid offers", async () => {
@@ -639,27 +675,27 @@ describe("zero-amount Tempo proof realm ownership", () => {
     const paidCharge = paidChargeChallenge("api.example.com", "15000");
     const options = parseRequestArgs(["https://api.example.com/v1"]);
 
-    // When a foreign-realm zero proof precedes a paid charge with no trusted proof, a
-    // `--payment-intent charge` retry would select and refuse the foreign proof, so omit advice.
-    const blockedHeader = [session, untrustedProof, paidCharge].map(Challenge.serialize).join(", ");
-    expect(
-      chargeChallengeFromHeader(blockedHeader, session, options, "https://api.example.com/v1"),
-    ).toBeUndefined();
-    expect(
-      chargeFallbackError(
-        blockedHeader,
-        session,
-        options,
-        new Error("session failed"),
-        "https://api.example.com/v1",
-      ),
-    ).toBeUndefined();
+    // A charge retry would refuse either proof rather than selecting the later paid charge.
+    for (const proof of [untrustedProof, nonCanonicalProof]) {
+      const blockedHeader = [session, proof, paidCharge].map(Challenge.serialize).join(", ");
+      expect(
+        chargeChallengeFromHeader(blockedHeader, session, options, "https://api.example.com/v1"),
+      ).toBeUndefined();
+      expect(
+        chargeFallbackError(
+          blockedHeader,
+          session,
+          options,
+          new Error("session failed"),
+          "https://api.example.com/v1",
+        ),
+      ).toBeUndefined();
+    }
 
-    // When a payable paid charge precedes a foreign proof (or follows only a non-canonical "00"
-    // offer), `--payment-intent charge` selects the paid charge and fallback advice names it.
+    // A payable paid charge that precedes a proof remains the selected offer.
     for (const offers of [
       [session, paidCharge, untrustedProof],
-      [session, nonCanonicalProof, paidCharge],
+      [session, paidCharge, nonCanonicalProof],
       [session, paidCharge, trustedProof],
     ]) {
       const fallbackHeader = offers.map(Challenge.serialize).join(", ");
@@ -1145,31 +1181,30 @@ describe("pre-payment cross-origin redirect handling", () => {
     },
   ])("refuses to pay after a cross-origin $name by default", async ({ status, challenge }) => {
     let targetRequests = 0;
-    let targetAuthenticated = 0;
+    const targetAuthorization: (string | undefined)[] = [];
     const target = await startServer((req, res) => {
       targetRequests++;
-      if (req.headers.authorization?.startsWith("Payment ")) {
-        targetAuthenticated++;
-        res.end("paid");
-        return;
-      }
+      targetAuthorization.push(req.headers.authorization);
       res.writeHead(402, { "www-authenticate": Challenge.serialize(challenge) });
       res.end("Payment Required");
     });
     const origin = await startServer((_req, res) => {
-      res.writeHead(status, { location: target.url("/paid") });
+      res.writeHead(status, { location: target.url("/paid?invoice=test") });
       res.end();
     });
 
     const io = { stdout: capture(), stderr: capture() };
     await expect(
-      runRequest(["-L", "--private-key", testPrivateKey2, origin.url("/go")], io),
+      runRequest(
+        ["-L", "--bearer", "loopback-token", "--private-key", testPrivateKey2, origin.url("/go")],
+        io,
+      ),
     ).rejects.toMatchObject({
       code: "E_PAYMENT",
-      message: expect.stringContaining("--allow-cross-origin-payment"),
+      message: `Refusing to pay after a cross-origin redirect from ${origin.origin} to ${target.origin}; verify the redirect before retrying with --allow-cross-origin-payment`,
     });
     expect(targetRequests).toBe(1);
-    expect(targetAuthenticated).toBe(0);
+    expect(targetAuthorization).toEqual([undefined]);
     expect(io.stderr.text()).toBe("");
   });
 

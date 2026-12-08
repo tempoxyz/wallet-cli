@@ -77,7 +77,7 @@ export async function executeRequest(options: RequestOptions, io: RequestRunOpti
             ? `from ${escapeInvisible(requestedOrigin)} to ${escapeInvisible(challengedOrigin)}`
             : `from ${escapeInvisible(requestedOrigin)} via ${escapeInvisible(crossedOrigin!)}`;
         throw paymentError(
-          `Refusing to pay after a cross-origin redirect ${detail}; request ${escapeInvisible(request.url)} directly or pass --allow-cross-origin-payment to override`,
+          `Refusing to pay after a cross-origin redirect ${detail}; verify the redirect before retrying with --allow-cross-origin-payment`,
         );
       }
     }

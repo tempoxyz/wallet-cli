@@ -191,13 +191,13 @@ function selectTempoChargeOffer(
     (offer) =>
       offer.intent === "charge" &&
       (isCanonicalZeroAmountProof(offer) ||
-        (!isZeroAmountProofChallenge(offer) &&
-          listed.has(stringValue(offer.request.currency).toLowerCase()))),
+        listed.has(stringValue(offer.request.currency).toLowerCase())),
   );
   const listedCharge =
     firstListed &&
-    isCanonicalZeroAmountProof(firstListed) &&
-    !isTrustedProofRealm(firstListed.realm, requestUrl, options)
+    isZeroAmountProofChallenge(firstListed) &&
+    (!isCanonicalZeroAmountProof(firstListed) ||
+      !isTrustedProofRealm(firstListed.realm, requestUrl, options))
       ? (charges.find((offer) => isUsableTrustedProof(offer, expectedChain, requestUrl, options)) ??
         firstListed)
       : firstListed;
@@ -254,11 +254,10 @@ export function preparePaymentChallenge(
   );
   // --max-spend prices only the USD tokens the CLI lists, so a charge in another token is refused.
   // Prefer the first one-time charge it can pay: in a listed token, or a zero-amount proof, which
-  // moves nothing. When a zero-amount proof is chosen first and its realm is not owned or trusted,
-  // prefer a later usable canonical zero-amount proof whose realm is trusted rather than refusing
-  // or falling back to a paid charge. Only when there is none does the first offer, charge or
-  // subscription, stand, so a recurring subscription never wins over a payable one-time charge,
-  // and a refusal still names the token.
+  // moves nothing. If the first choice is a proof with a non-canonical amount or an untrusted
+  // realm, prefer a later usable trusted proof. Otherwise keep the first proof for validation
+  // rather than falling back to a paid charge. Only when no listed charge or canonical proof is
+  // offered does the first charge or subscription stand.
   const listed = new Set(tempoUsdTokens(expectedChain).map((token) => token.toLowerCase()));
   const { listedCharge, charge } = selectTempoChargeOffer(
     charges,
@@ -651,7 +650,7 @@ function validatePaymentAddresses(challenge: Challenge.Challenge) {
   const request = challenge.request as Record<string, unknown>;
   if (!isAddress(stringValue(request.currency)))
     throw paymentError("Payment challenge is missing a valid currency address");
-  const isProof = isCanonicalZeroAmountProof(challenge);
+  const isProof = isZeroAmountProofChallenge(challenge);
   if (!isProof && !isAddress(stringValue(request.recipient)))
     throw paymentError("Payment challenge is missing a valid recipient address");
 }
