@@ -1,32 +1,34 @@
-overrides:
-  "@yao-pkg/pkg>@yao-pkg/pkg-fetch": 3.6.7
-  esbuild: 0.28.2
-  # One mppx in the install and the bundle: accounts' mppx peer resolves to it. machine-fetch's
-  # optional mppx peer is unused: the CLI imports no machine-fetch/mppx.
-  mppx: 0.22.7
-  source-map-js: 1.2.2
-  tar: 7.5.22
-  tinypool: 2.1.2
-  # viem pins an affected ws release. Remove this override when viem requires a patched
-  # version (GHSA-37g9-w4hg-h9qr).
-  ws: 8.23.0
+catalog:
+  '@types/node': 26.5.1
+  accounts: 1.27.20261208091903
+  bun: 1.4.4
+  incur: 0.11.0
+  mppx: 0.22.8
+  ox: 1.9.3
+  playwright: 1.65.2
+  prool: 0.3.0
+  qr: 0.7.2
+  testcontainers: 12.2.2
+  typescript: 7.0.2
+  uphill: 0.0.14
+  viem: 2.58.10
+  vite-plus: 1.9.0
+  zile: 0.0.31
 
-  undici@>=7.0.0 <7.30.1: 7.30.1
-  undici@>=8.0.0 <8.12.2: 8.12.2
-  zod@>=4.0.0 <4.6.6: 4.6.7
 allowBuilds:
+  # Bun links its platform binary in a postinstall script. `pnpm binary` compiles with it.
+  bun: true
+  # Optional native builds of testcontainers' dependencies, which the local stack does not need.
+  cpu-features: false
   esbuild: true
+  protobufjs: false
+  ssh2: false
 
 minimumReleaseAge: 1440
 trustPolicy: no-downgrade
 
+# `accounts` publishes each commit of its main branch, and the CLI tracks Tempo ID's current SDK.
 minimumReleaseAgeExclude:
-  - "@yao-pkg/pkg-fetch@3.6.7"
-  - accounts@0.21.0
-  - incur@0.7.1
-  - machine-fetch@0.6.0
-  - mppx@0.22.7
-  - viem@2.57.1
-
-patchedDependencies:
-  incur@0.7.1: patches/incur@0.7.1.patch
+  - accounts
+  - mppx
+  - viem

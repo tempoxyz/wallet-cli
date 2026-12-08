@@ -24,3 +24,11 @@ yarn-debug.log*
 yarn-error.log*
 
 .DS_Store
+
+# The local stack of `node scripts/stack.ts`.
+.amp/stack.env
+.amp/stack.log
+.amp/stack.lock
+
+.proof/
+.uphill/

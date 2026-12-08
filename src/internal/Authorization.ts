@@ -1,0 +1,153 @@
+/**
+ * Builds the permissions of an access key from the CLI's flags, and reads them back from a signed
+ * key authorization for output: its limits, its expiry, and its address.
+ * @module
+ */
+import * as Errors from './Errors.ts'
+import * as Keys from './Keys.ts'
+import type * as Network from './Network.ts'
+import * as Tokens from './Tokens.ts'
+
+/** The expiry of an access key that names none: 30 days. */
+export const defaultExpiry = '30d'
+
+/** The limit of an access key that names none: 100 of the network's primary token. */
+export const defaultLimit = '100'
+
+/** The presets of `--scope`, each of which adds the calls of one kind of swap. */
+export const scopes = ['dex', 'mach'] as const
+
+/** A preset of `--scope`. */
+export type Scope = (typeof scopes)[number]
+
+/** The permissions that a sign-in or `keys create` requests. */
+export type Permissions = {
+  expiry: string
+  limits: {
+    limit: `${number}`
+    period?: `${number}${'d' | 'h' | 'm' | 's' | 'w'}` | undefined
+    spenders?: readonly `0x${string}`[] | undefined
+    token: `0x${string}`
+  }[]
+  scopes?: readonly unknown[] | undefined
+}
+
+/**
+ * Returns the permissions of `--limit`, `--expiry`, and `--mach`, with the network's tokens
+ * resolved, and the limits in the form that {@link Keys.Entry} keeps.
+ */
+export async function permissions(network: Network.Network, options: permissions.Options) {
+  const specs = options.limits?.length
+    ? options.limits.map(Keys.parseLimit)
+    : [
+        {
+          limit: defaultLimit,
+          period: undefined,
+          token: (await Tokens.primary(network)).address as string,
+        },
+      ]
+
+  const limits: Keys.Limit[] = []
+  for (const spec of specs) {
+    const token = await Tokens.resolve(network, spec.token)
+    limits.push({
+      limit: spec.limit,
+      ...(spec.period ? { period: spec.period } : {}),
+      ...(token.symbol ? { symbol: token.symbol } : {}),
+      token: token.address,
+    })
+  }
+
+  const request: Permissions = {
+    expiry: options.expiry ?? defaultExpiry,
+    limits: limits.map((limit) => ({
+      limit: limit.limit as `${number}`,
+      ...(limit.period ? { period: limit.period as `${number}d` } : {}),
+      token: limit.token,
+    })),
+    scopes: await calls(network, {
+      scopes: options.scopes ?? [],
+      tokens: limits.map((limit) => limit.token),
+    }),
+  }
+  return { limits, request }
+}
+
+export declare namespace permissions {
+  type Options = {
+    expiry?: string | undefined
+    limits?: readonly string[] | undefined
+    /** The presets of `--scope`. Absent, the access key makes only transfers and MPP payments and closes. */
+    scopes?: readonly string[] | undefined
+  }
+}
+
+/**
+ * Returns the calls of an access key with the `--scope` presets: the transfers and MPP payments
+ * that an access key without presets makes, and for each preset an `approve` of each limited token
+ * to the swap contract and the swaps on it. `dex` names the stablecoin DEX, and `mach` the MACH
+ * minter, which takes the DEX's calls.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, for an unknown preset, or `mach` on a network without a
+ *   MACH minter.
+ */
+export async function calls(
+  network: Network.Network,
+  options: { scopes: readonly string[]; tokens: readonly `0x${string}`[] },
+) {
+  const { Addresses, Scopes, Selectors } = await import('viem/tempo')
+
+  const targets: `0x${string}`[] = []
+  for (const scope of new Set(options.scopes)) {
+    if (scope === 'dex') targets.push(Addresses.stablecoinDex)
+    else if (scope === 'mach') {
+      const minter = Tokens.machMinter(network.chainId)
+      if (!minter) throw Errors.usage(`MACH has no minter on ${network.name}. Remove --scope mach.`)
+      targets.push(minter)
+    } else throw Errors.usage(`Unknown scope "${scope}". Use one of: ${scopes.join(', ')}.`)
+  }
+
+  const reserve = Scopes.contract(Addresses.tip20ChannelReserve, Selectors.tip20ChannelReserve)
+  return [
+    ...options.tokens.flatMap((token) => {
+      const tip20 = Scopes.tip20(token)
+      return [tip20.transfer(), tip20.transferWithMemo(), tip20.approve({ recipients: targets })]
+    }),
+    reserve.open(),
+    // A session's payer closes it on chain without the payee: it requests the close, then withdraws
+    // the deposit after the grace period.
+    reserve.requestClose(),
+    reserve.topUp(),
+    reserve.withdraw(),
+    ...targets.flatMap((target) => {
+      const swap = Scopes.contract(target, Selectors.stablecoinDex)
+      return [swap.swapExactAmountIn(), swap.swapExactAmountOut()]
+    }),
+  ]
+}
+
+/** The fields of a signed key authorization that output shows. */
+export function read(keyAuthorization: {
+  expiry?: string | null | undefined
+  keyId: string
+  limits?:
+    | readonly { limit: string; period?: string | null | undefined; token: string }[]
+    | null
+    | undefined
+}) {
+  const expiry = keyAuthorization.expiry ? Number(BigInt(keyAuthorization.expiry)) : 0
+  return {
+    address: keyAuthorization.keyId as `0x${string}`,
+    expiresAt: expiry > 0 ? expiry * 1000 : undefined,
+    limits: (keyAuthorization.limits ?? []).map((limit) => ({
+      limit: Tokens.format(BigInt(limit.limit)),
+      ...(limit.period && BigInt(limit.period) > 0n ? { period: `${BigInt(limit.period)}s` } : {}),
+      token: limit.token as `0x${string}`,
+    })),
+  }
+}
+
+/** Formats a time in milliseconds as an ISO 8601 string, or `null` for none. */
+export function iso(time: number | undefined) {
+  return time === undefined ? null : new Date(time).toISOString()
+}

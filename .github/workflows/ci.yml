@@ -53,17 +53,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check code
-        run: pnpm check:code
-
-      - name: Check generated docs
-        run: pnpm docs:check
+      - name: Check format and lint
+        run: pnpm exec vp check
 
   types:
     name: Types
@@ -85,29 +82,28 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check source types
+      - name: Check types
         run: pnpm check:types
 
-      - name: Check test types
-        run: pnpm test:types
-
   tests:
-    name: Tests (${{ matrix.shard }}/5)
+    name: Tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     strategy:
       # Let every shard finish so one run reports all failing tests, as the single job did.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3]
     permissions:
       contents: read
       id-token: write
+      # The local stack pulls the pinned ghcr.io/tempoxyz images.
+      packages: read
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
@@ -122,11 +118,20 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Each shard starts its own local stack in the suite's global setup.
       - name: Run tests
-        run: pnpm test --shard=${{ matrix.shard }}/5
+        run: pnpm test --shard=${{ matrix.shard }}/3

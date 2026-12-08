@@ -1,0 +1,133 @@
+/**
+ * The offers of a 402 response: the Tempo charges, sessions, and subscriptions that the CLI pays,
+ * and the offers that it refuses, such as x402 and MPP `evm`. Selects the offer to pay from the
+ * payment intent and token.
+ * @module
+ */
+import type { Challenge } from 'mppx'
+
+import * as Errors from '../Errors.ts'
+
+/** The intents that the CLI pays. */
+export type Intent = 'charge' | 'session' | 'subscription'
+
+/** A Tempo offer of a 402 response. */
+export type Offer = Challenge.Challenge & { intent: Intent; method: 'tempo' }
+
+/** The offers of a 402 response. */
+export type Offers = {
+  /** The Tempo offers, in the server's order. */
+  tempo: readonly Offer[]
+  /** The offers that the CLI does not pay, such as `x402` or `evm/charge`. */
+  unsupported: readonly string[]
+}
+
+/** Reads the offers of the 402 response `response`. Reads no body. */
+export async function parse(response: Response): Promise<Offers> {
+  const { Challenge } = await import('mppx')
+  let challenges: Challenge.Challenge[] = []
+  try {
+    challenges = Challenge.fromResponseList(response)
+  } catch {
+    challenges = []
+  }
+  const tempo = challenges.filter(
+    (challenge): challenge is Offer =>
+      challenge.method === 'tempo' &&
+      (challenge.intent === 'charge' ||
+        challenge.intent === 'session' ||
+        challenge.intent === 'subscription'),
+  )
+  const unsupported = challenges
+    .filter((challenge) => !tempo.includes(challenge as Offer))
+    .map((challenge) =>
+      challenge.method === 'evm' ? 'MPP evm' : `MPP ${challenge.method}/${challenge.intent}`,
+    )
+  // An x402 server names its offers in the `PAYMENT-REQUIRED` header, which carries no MPP challenge.
+  if (response.headers.has('payment-required') || response.headers.has('x-payment-required'))
+    unsupported.push('x402')
+  return { tempo, unsupported: [...new Set(unsupported)] }
+}
+
+/** Returns the base-unit amount of `offer`. */
+export function amount(offer: Offer) {
+  const value = String(offer.request.amount ?? '0')
+  if (!/^\d+$/.test(value))
+    throw Errors.from('E_PAYMENT', 'The payment challenge holds no valid amount.')
+  return BigInt(value)
+}
+
+/** Returns the token of `offer`. */
+export function token(offer: Offer) {
+  return String(offer.request.currency ?? '').toLowerCase() as `0x${string}`
+}
+
+/** Returns the chain of `offer`, or `undefined` for one that names none. */
+export function chainId(offer: Offer) {
+  const details = offer.request.methodDetails as { chainId?: unknown } | undefined
+  return typeof details?.chainId === 'number' ? details.chainId : undefined
+}
+
+/** Returns the deposit that a session offer suggests, in base units, or `undefined`. */
+export function suggestedDeposit(offer: Offer) {
+  const value = (offer.request as { suggestedDeposit?: unknown }).suggestedDeposit
+  return typeof value === 'string' && /^\d+$/.test(value) ? BigInt(value) : undefined
+}
+
+/**
+ * Selects the offer to pay: the one of `intent` on `chainId`, in `token` when it is set. `auto`
+ * prefers a session, then a charge, then a subscription.
+ *
+ * @throws {Errors.CliError} With `E_PAYMENT`, when the response offers only x402 or MPP `evm`, or
+ *   no Tempo offer matches.
+ */
+export function select(
+  offers: Offers,
+  options: {
+    chainId: number
+    intent: 'auto' | Intent
+    network: string
+    token?: `0x${string}` | undefined
+  },
+): Offer {
+  if (offers.tempo.length === 0) {
+    if (offers.unsupported.length > 0)
+      throw Errors.from(
+        'E_PAYMENT',
+        `The server offers only ${offers.unsupported.join(' and ')}, which tempo request does not pay. Use a service that offers a Tempo payment.`,
+      )
+    throw Errors.from(
+      'E_PAYMENT',
+      'The server returned 402 without a payment challenge that tempo request reads.',
+    )
+  }
+
+  const candidates = offers.tempo.filter(
+    (offer) =>
+      (chainId(offer) ?? options.chainId) === options.chainId &&
+      (!options.token || token(offer) === options.token.toLowerCase()),
+  )
+  const order: readonly Intent[] =
+    options.intent === 'auto' ? ['session', 'charge', 'subscription'] : [options.intent]
+  for (const intent of order) {
+    const found = candidates.find((offer) => offer.intent === intent)
+    if (found) return found
+  }
+
+  const offered = offers.tempo
+    .map(
+      (offer) => `${offer.intent} in ${token(offer)} on chain ${chainId(offer) ?? options.chainId}`,
+    )
+    .join(', ')
+  const wanted = [
+    options.intent === 'auto' ? 'an offer' : `a ${options.intent}`,
+    options.token ? `in ${options.token}` : undefined,
+    `on ${options.network} (chain ${options.chainId})`,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  throw Errors.from(
+    'E_PAYMENT',
+    `The server offers no ${wanted.replace(/^an? /, '')}. It offers: ${offered}.`,
+  )
+}

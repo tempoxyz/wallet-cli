@@ -15,21 +15,17 @@
 
 # Tempo Wallet CLI
 
-A command-line wallet and HTTP client for [Tempo](https://tempo.com). `tempo wallet` manages your wallet, keys, tokens, and payment sessions. `tempo request` makes HTTP requests and handles [MPP](https://mpp.dev) payment challenges.
-
-Use this CLI for terminal and script workflows. For payment handling inside an application, use an MPP SDK such as [mpp-rs](https://github.com/tempoxyz/mpp-rs), [mpp-go](https://github.com/tempoxyz/mpp-go), or [pympp](https://github.com/tempoxyz/pympp).
-
-[Wallet](https://wallet.tempo.xyz) · [CLI docs](https://tempo.com/developers/docs/cli) · [Command reference](docs/commands.md) · [Usage guide](docs/usage.md)
+A command-line wallet and HTTP client for [Tempo](https://tempo.com), signed in with [Tempo ID](https://id.tempo.xyz). `tempo wallet` manages the Tempo Account, its named access keys, tokens, and payment sessions. `tempo request` makes HTTP requests and pays [MPP](https://mpp.dev) charges and sessions.
 
 ## Install
 
-Install the Tempo launcher, which manages the `wallet` and `request` extensions:
+Install the Tempo launcher, which runs `tempo wallet` and `tempo request`:
 
 ```sh
 curl -fsSL https://tempo.com/install | bash
 ```
 
-## Quick start
+## Quick Start
 
 ```sh
 tempo wallet login
@@ -39,71 +35,69 @@ tempo request --dry-run https://example.mpp.tempo.xyz/v1/resource
 tempo request https://example.mpp.tempo.xyz/v1/resource
 ```
 
-`login` opens a device-code approval in the wallet app. Replace the example URL with a service endpoint. `request --dry-run` probes the endpoint and previews a payment without paying; a non-GET probe may still have server-side effects.
+`login` shows a code to confirm on Tempo ID's device page, and approves the first access key of this machine. Name it with `--name`, and set its limits with `--limit 50:USDC.e/1d`.
 
-`balance` and `whoami` include MACH alongside the default currency, including zero balances. For an eligible charge, `request --dry-run` shows MACH under `mach`, separately from the advertised currency's balance and access-key limit.
+## Access Keys
 
-To add funds, run `tempo wallet fund`. It opens the wallet app and returns a link; it does not wait for or confirm a deposit. Check `tempo wallet balance` after funding. To receive a transfer, run `tempo wallet address`.
+Every access key has a name and its own limits. Give each agent its own access key, so its spend shows apart:
 
-## Common commands
+```sh
+tempo wallet keys create claude --limit 5:USDC.e/1d
+tempo wallet keys list
+tempo request --key claude https://example.mpp.tempo.xyz/v1/resource
+TEMPO_ACCESS_KEY=claude tempo wallet send 1 USDC.e 0x…
+```
 
-| Task                        | Command                                                               |
-| --------------------------- | --------------------------------------------------------------------- |
-| Check wallet and access key | `tempo wallet whoami`                                                 |
-| Send tokens                 | `tempo wallet send <amount> <token> <recipient>`                      |
-| Swap tokens                 | `tempo wallet swap <amount> <token-in> <token-out>`                   |
-| Check a transaction         | `tempo wallet tx status <hash>`                                       |
-| Manage payment sessions     | `tempo wallet sessions list` / `tempo wallet sessions close <target>` |
-| Diagnose setup              | `tempo wallet doctor`                                                 |
-| Make a paid HTTP request    | `tempo request <url>`                                                 |
+| Task                       | Command                                             |
+| -------------------------- | --------------------------------------------------- |
+| Change limits              | `tempo wallet keys update claude --limit 20:USDC.e` |
+| Renew an access key        | `tempo wallet keys refresh claude`                  |
+| Revoke every access key    | `tempo wallet logout --revoke`                      |
+| Agent access key elsewhere | `tempo wallet keys create ci --public-key 0x04…`    |
 
-Use `tempo wallet <command> --help` or `tempo request --help` for options. The [command reference](docs/commands.md) lists every wallet command; the [usage guide](docs/usage.md) covers remote login, transfers, payment choices, sessions, MACH, and legacy credits.
+Each change approves a new access key on the device page. Tempo ID revokes one access key on its connections page.
 
-Preview a send or swap with `--dry-run`. Interactive sends ask for confirmation; every submitted swap needs `--yes`. Scripted sends, session closes, key revocations, and configuration changes also require `--yes`. Use a fresh `--idempotency-key` for each intended send or swap and reuse it on retries. If a payment or transaction reports `E_PAYMENT_OUTCOME_UNKNOWN`, check its status before trying again.
+## Common Commands
+
+| Task                             | Command                                   |
+| -------------------------------- | ----------------------------------------- |
+| Show the account and access keys | `tempo wallet whoami`                     |
+| Send tokens                      | `tempo wallet send <amount> <token> <to>` |
+| Request a payment                | `tempo wallet receive <amount> --wait`    |
+| Swap tokens                      | `tempo wallet swap <amount> <in> <out>`   |
+| List payments                    | `tempo wallet activity --by service`      |
+| Check a transaction              | `tempo wallet tx status <hash>`           |
+| Manage payment sessions          | `tempo wallet sessions list`              |
+| Check the setup                  | `tempo wallet doctor --fix`               |
+| Make a paid HTTP request         | `tempo request <url>`                     |
+
+Preview a send or swap with `--dry-run`. A command that moves funds, revokes, or closes asks for confirmation in a terminal, and needs `--yes` elsewhere. If a payment reports `E_PAYMENT_OUTCOME_UNKNOWN`, check its status before a retry.
 
 ## Payments
 
-`tempo request` handles supported `402 Payment Required` challenges. It prefers a reusable session when the server offers one; use `--payment-intent charge` for a one-time charge. A session locks a deposit until the session is closed and its unspent funds are withdrawn.
+`tempo request` pays a `402 Payment Required` challenge with MPP. It prefers a session that it can reuse. Pass `--payment-intent charge` for a one-time charge. A session locks a deposit until `tempo wallet sessions close` returns the rest.
 
-The default cap is 10 payment-token units for charges and sessions. Set `--max-spend <amount>`, `TEMPO_MAX_SPEND`, or the saved `max-spend` setting to change it. The default cap does **not** limit recurring subscriptions; choose `--payment-intent charge` or `session`, or set an explicit cap, to refuse them. Review the service's terms before authorizing a subscription.
+The default cap is 10 units of the payment token. Set `--max-spend`, `TEMPO_MAX_SPEND`, or `config set max-spend`. Pay with MACH through `--mach`. `--private-key` pays without a login, for CI.
 
-For a receipt, pass `--write-meta <file>`. If the response fails after payment, the outcome may be unknown. Check the saved metadata and the provider before paying again. See [payment and session details](docs/usage.md#paid-requests-and-sessions).
+## Agents
 
-## Configuration
-
-`tempo wallet config` saves three settings:
-
-| Setting     | Resolution order                                                              |
-| ----------- | ----------------------------------------------------------------------------- |
-| `network`   | `--network`, `TEMPO_WALLET_NETWORK`, saved setting, logged-in wallet, mainnet |
-| `rpc-url`   | `TEMPO_RPC_URL`, saved URL for the selected network, default RPC              |
-| `max-spend` | `--max-spend`, `TEMPO_MAX_SPEND`, saved setting, 10                           |
-
-```sh
-tempo wallet config get
-tempo wallet config set network testnet
-```
-
-`config set` and `config unset` ask for confirmation in a terminal and require `--yes` in scripts. Use `--network` to select mainnet or testnet for a command. The [usage guide](docs/usage.md#networks-and-settings) explains RPC overrides and network-scoped behavior.
-
-## Agents and scripts
-
-`tempo wallet --mcp` serves wallet commands as MCP tools. `tempo wallet mcp add` registers the server with an agent, and `tempo wallet skills add` syncs skill files. Commands with a next step include structured `_next` guidance; use `--format json` for machine-readable output. Tool annotations and agent-specific guidance live in [SKILL.md](SKILL.md).
+`tempo wallet --mcp` serves the commands as MCP tools, and `tempo wallet mcp add` registers the server with an agent. Every command has an output schema, and `--format json` returns it. Commands that need a person, such as `login`, stay out of MCP.
 
 ## Development
 
-Requires Node.js 22 and pnpm 11.
+Requires Node.js 24, pnpm 11, Docker, and Bun for binaries.
 
 ```sh
 pnpm install
-pnpm check
-pnpm docs:check
+pnpm stack --detach   # a local Tempo node, Tempo ID, and Tempo API
+pnpm test             # the end-to-end suite against the stack
+pnpm proof            # the suite, with screenshots and videos in .proof/
+pnpm uphill           # scores startup, memory, round trips, and conventions
+pnpm binary           # builds tempo-wallet-<os>-<arch> and tempo-request-<os>-<arch>
 ```
 
-The release workflow publishes standalone macOS and Linux binaries with checksums, SBOMs, Sigstore bundles, and GitHub attestations.
+[AGENTS.md](AGENTS.md) holds the conventions.
 
-## Security and contributing
+## Security
 
-Report vulnerabilities to `security@tempo.xyz`, not public issues. Local files under `~/.tempo/` may contain access key material; do not commit them or `.env` files.
-
-Use a Conventional Commit title and add a `.changelog/*.md` entry to pull requests. Run `pnpm check` before submitting changes. The command reference and MCP tool table are generated from command schemas with `pnpm docs:generate`.
+Report vulnerabilities to `security@tempo.xyz`, not in public issues. `~/.tempo/id/` holds the session and the access keys. Do not commit it.

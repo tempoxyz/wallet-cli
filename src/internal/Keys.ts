@@ -1,0 +1,147 @@
+/**
+ * The named access keys of a network's store. `login` names the session's access key, whose
+ * material the session holds. `keys create` adds access keys beside it, each with its own private
+ * key and key authorization, or with only a public key when an agent elsewhere holds the private
+ * key. Every entry lives in the store of `accounts`, readable only by the user.
+ * @module
+ */
+import * as Errors from './Errors.ts'
+
+/** The store item that holds the named access keys. */
+export const item = 'tempo-wallet:keys'
+
+/** A named access key. */
+export type Entry = {
+  /** The access key's address. */
+  address: `0x${string}`
+  /** The Tempo Account that the access key acts for. */
+  account: `0x${string}`
+  /** The access key's chain. */
+  chainId: number
+  /** When the CLI saved it, in milliseconds. */
+  createdAt: number
+  /** When the access key expires, in milliseconds. Absent for an access key that never expires. */
+  expiresAt?: number | undefined
+  /** The key authorization that the first transaction registers. Absent for the login key, whose session holds it. */
+  keyAuthorization?: unknown
+  /**
+   * Where the private key lives: `login` in the session, `local` in this entry, and `external` with
+   * an agent that sent only its public key.
+   */
+  kind: 'external' | 'local' | 'login'
+  /** The spending limits that the user approved, in token units. */
+  limits: readonly Limit[]
+  /** The name, unique on the network. */
+  name: string
+  /** The access key's secp256k1 private key. Present only for `local`. */
+  privateKey?: `0x${string}` | undefined
+}
+
+/** A spending limit of a named access key. */
+export type Limit = {
+  /** The amount, in token units, such as `"5"`. */
+  limit: string
+  /** The period after which the limit resets, such as `"1d"`. Absent for a one-time total. */
+  period?: string | undefined
+  /** The token's address. */
+  token: `0x${string}`
+  /** The token's symbol, when the token list names it. */
+  symbol?: string | undefined
+}
+
+/** The part of a store that the named access keys use. */
+type Store = {
+  getItem: (key: string) => Promise<unknown>
+  setItem: (key: string, value: unknown) => Promise<void> | void
+}
+
+/** The pattern that a name matches: 1 to 32 letters, digits, dots, dashes, or underscores. */
+export const pattern = /^[A-Za-z0-9._-]{1,32}$/
+
+/**
+ * Checks `name`.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, for a name outside {@link pattern}.
+ */
+export function assertName(name: string) {
+  if (!pattern.test(name))
+    throw Errors.usage(
+      `"${name}" is no access key name. Use 1 to 32 letters, digits, dots, dashes, or underscores.`,
+    )
+}
+
+/** Returns the named access keys, in the order of creation. */
+export async function list(store: Store): Promise<readonly Entry[]> {
+  const value = await store.getItem(item)
+  if (!Array.isArray(value)) return []
+  return value as Entry[]
+}
+
+/**
+ * Returns the access key named `name`.
+ *
+ * @throws {Errors.CliError} With `E_NOT_FOUND`, when the store holds no access key of the name.
+ */
+export async function get(store: Store, options: { name: string }) {
+  const entries = await list(store)
+  const entry = entries.find((entry) => entry.name === options.name)
+  if (entry) return entry
+  throw Errors.from(
+    'E_NOT_FOUND',
+    `No access key named "${options.name}". Run \`tempo wallet keys list\` to see the names.`,
+    { cta: [{ command: 'keys list', description: 'List the access keys' }] },
+  )
+}
+
+/** Returns the login key, the access key that the session holds, or `undefined` without one. */
+export async function login(store: Store) {
+  return (await list(store)).find((entry) => entry.kind === 'login')
+}
+
+/** Saves `entry`, in place of an entry of the same name or the same address. */
+export async function put(store: Store, entry: Entry) {
+  const entries = await list(store)
+  const others = entries.filter(
+    (other) =>
+      other.name !== entry.name &&
+      other.address.toLowerCase() !== entry.address.toLowerCase() &&
+      // One login key at a time: a new login replaces the earlier one's entry.
+      !(entry.kind === 'login' && other.kind === 'login'),
+  )
+  await store.setItem(item, [...others, entry])
+}
+
+/** Removes the access key named `name`. Returns whether the store held it. */
+export async function remove(store: Store, options: { name: string }) {
+  const entries = await list(store)
+  const next = entries.filter((entry) => entry.name !== options.name)
+  if (next.length === entries.length) return false
+  await store.setItem(item, next)
+  return true
+}
+
+/** Removes every named access key. */
+export async function clear(store: Store) {
+  await store.setItem(item, [])
+}
+
+/**
+ * Parses a `--limit` value, `<amount>:<token>[/<period>]`, such as `5:USDC.e/1d`. The token stays
+ * as given, for {@link Tokens.resolve}.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, for a value of another form.
+ */
+export function parseLimit(value: string) {
+  const match = /^(\d+(?:\.\d{1,6})?):([^/\s]+)(?:\/(\d+[smhdw]))?$/.exec(value.trim())
+  if (!match)
+    throw Errors.usage(
+      `"${value}" is no limit. Use <amount>:<token>[/<period>], such as 5:USDC.e or 5:USDC.e/1d.`,
+    )
+  const [, limit = '', token = '', period] = match
+  return { limit, period, token }
+}
+
+/** Formats a limit for output, such as `"5 USDC.e per 1d"`. */
+export function formatLimit(limit: Limit) {
+  return `${limit.limit} ${limit.symbol ?? limit.token}${limit.period ? ` per ${limit.period}` : ''}`
+}

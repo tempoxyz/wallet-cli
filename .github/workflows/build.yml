@@ -112,24 +112,20 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Types and tests run once per release in the verify job, not in each build job.
-      - name: Build JavaScript
-        run: pnpm build
-
+      # Types and tests run once per release in the verify job, not in each build job. Bun, a dev
+      # dependency, compiles each binary for the runner's platform.
       - name: Build release binaries
         shell: bash
         run: |
           set -euo pipefail
           for PACKAGE in $PACKAGES; do
-            TEMPO_WALLET_PACKAGE_NAME="$PACKAGE" \
-            TEMPO_WALLET_PACKAGE_OUTPUT="artifacts/$PACKAGE-$SUFFIX" \
-              pnpm package
+            pnpm binary --package "$PACKAGE" --suffix "$SUFFIX" --output artifacts
           done
 
       - name: Smoke test binaries
@@ -266,7 +262,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           package-manager-cache: false
 
       - name: Install dependencies
