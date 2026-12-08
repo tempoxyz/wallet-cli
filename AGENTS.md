@@ -21,8 +21,8 @@ Follow the [Uphill rules](.agents/uphill/rules.md), which `uphill rules --write`
 
 | Path                    | Holds                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `src/bin/wallet.ts`     | The `tempo-wallet` entry: `Cli.create(...).fs(...)` over `src/commands/wallet/`                        |
-| `src/bin/request.ts`    | The `tempo-request` entry: one root command                                                            |
+| `src/bin/wallet.ts`     | The `tempo-wallet` entry: its route table, and `Cli.create(...).fs(...)` over the routes argv reaches  |
+| `src/bin/request.ts`    | The `tempo-request` entry, which loads its one root command from `src/internal/request/Command.ts`     |
 | `src/commands/wallet/`  | One file per command. The path is the route: `keys/create.ts` is `tempo wallet keys create`            |
 | `src/internal/`         | One module per concern, named in PascalCase after its namespace: `TempoId.ts`, `Keys.ts`, `Network.ts` |
 | `src/internal/request/` | The modules of `tempo request`                                                                         |
@@ -31,7 +31,8 @@ Follow the [Uphill rules](.agents/uphill/rules.md), which `uphill rules --write`
 | `.agents/uphill/`       | The Uphill configuration, its baseline, and the `cli` metrics                                          |
 
 - A command file holds only its schemas, its annotations, and the glue between parsed input and `src/internal/`. Logic lives in `src/internal/`.
-- A command file imports only `incur` and `src/internal/` modules at its top level. Load `accounts`, `viem`, and `mppx` inside `run` with `await import(...)`, or through a module that does. `incur fs()` imports every command file at startup in Node.
+- A command file imports only `incur` and `src/internal/` modules at its top level. Load `accounts`, `viem`, and `mppx` inside `run` with `await import(...)`, or through a module that does. `fs()` imports every command file that argv reaches, and root help imports them all.
+- Add each new command file to the route table of `src/bin/wallet.ts`. A file without a route never mounts.
 - `src/internal/` modules never import a command file.
 
 ## TypeScript Conventions
@@ -79,7 +80,7 @@ Follow the [Uphill rules](.agents/uphill/rules.md), which `uphill rules --write`
 
 ## Runtime Conventions
 
-- Startup is a feature. `--version` and `--help` load no SDK. Each command loads only its own graph.
+- Startup is a feature. `--version` loads nothing, and `--help` loads no SDK. Each command loads only its own graph.
 - Module scope holds only constants and immutable data. Read `Date.now()` and `process.env` inside the call.
 - Await or return every promise. Mark `void` only with a reason.
 - Run independent calls in `Promise.all`.

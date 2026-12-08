@@ -1,18 +1,17 @@
 /**
- * Builds the `tempo-wallet` and `tempo-request` standalone binaries with `incur build`, and names
- * each one as the `tempo` launcher expects: `<package>-<suffix>`, such as `tempo-wallet-linux-amd64`.
+ * Builds the `tempo-wallet` and `tempo-request` standalone binaries with `bun build --compile`, and
+ * names each one as the `tempo` launcher expects: `<package>-<suffix>`, such as
+ * `tempo-wallet-linux-amd64`.
  *
  * Usage: `node scripts/binary.ts [--package tempo-wallet|tempo-request]... [--suffix linux-amd64]...
  * [--output artifacts]`. Defaults to both packages, the host suffix, and `artifacts/`.
  *
- * `incur build` runs `bun build --compile` without bytecode. Bytecode halves the startup time
- * (`--version` 130 ms to 25 ms), so a `bun` shim on `PATH` adds `--bytecode --format=esm --minify`.
- * Remove the shim when `incur build` accepts Bun flags.
+ * Bytecode halves the startup time. Each bin routes its commands itself, so the build embeds no
+ * route manifest. Splitting keeps each command's graph in a chunk that loads only when argv reaches it.
  * @module
  */
 import * as ChildProcess from 'node:child_process'
 import * as Fs from 'node:fs'
-import * as Os from 'node:os'
 import * as Path from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -23,12 +22,12 @@ const entries = {
   'tempo-wallet': 'src/bin/wallet.ts',
 } as const
 
-// The launcher's suffix of each incur target.
+// The Bun target of each launcher suffix.
 const targets = {
-  'darwin-amd64': 'darwin-x64',
-  'darwin-arm64': 'darwin-arm64',
-  'linux-amd64': 'linux-x64-glibc-baseline',
-  'linux-arm64': 'linux-arm64-glibc',
+  'darwin-amd64': 'bun-darwin-x64-baseline',
+  'darwin-arm64': 'bun-darwin-arm64',
+  'linux-amd64': 'bun-linux-x64-baseline',
+  'linux-arm64': 'bun-linux-arm64',
 } as const
 
 const { values } = parseArgs({
@@ -47,43 +46,26 @@ for (const name of packages) if (!(name in entries)) throw new Error(`Unknown pa
 for (const suffix of suffixes)
   if (!(suffix in targets)) throw new Error(`Unknown suffix ${suffix}.`)
 
-const bun = run('which', ['bun']).trim()
-const shim = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'tempo-bun-'))
-Fs.writeFileSync(
-  Path.join(shim, 'bun'),
-  `#!/bin/sh\nif [ "$1" = build ]; then shift; exec ${JSON.stringify(bun)} build --bytecode --format=esm --minify "$@"; fi\nexec ${JSON.stringify(bun)} "$@"\n`,
-  { mode: 0o755 },
-)
-
 Fs.mkdirSync(output, { recursive: true })
-try {
-  for (const name of packages) {
-    const staging = Fs.mkdtempSync(Path.join(Os.tmpdir(), `${name}-`))
-    run(
-      Path.join(root, 'node_modules', '.bin', 'incur'),
-      [
-        'build',
-        entries[name],
-        '--name',
-        name,
-        '--output',
-        staging,
-        ...suffixes.flatMap((suffix) => ['--target', targets[suffix]]),
-      ],
-      { PATH: `${shim}:${process.env.PATH}` },
+for (const name of packages)
+  for (const suffix of suffixes) {
+    const file = Path.join(output, `${name}-${suffix}`)
+    run('bun', [
+      'build',
+      entries[name],
+      '--compile',
+      '--bytecode',
+      '--format=esm',
+      '--minify',
+      // Each chunk loads when imported, so `--version` skips the bundle of every command.
+      '--splitting',
+      `--target=${targets[suffix]}`,
+      `--outfile=${file}`,
+    ])
+    console.log(
+      `built ${Path.relative(root, file)} (${(Fs.statSync(file).size / 1e6).toFixed(1)} MB)`,
     )
-    for (const suffix of suffixes) {
-      const file = Path.join(output, `${name}-${suffix}`)
-      Fs.renameSync(Path.join(staging, `${name}-${targets[suffix]}`), file)
-      console.log(
-        `built ${Path.relative(root, file)} (${(Fs.statSync(file).size / 1e6).toFixed(1)} MB)`,
-      )
-    }
-    Fs.rmSync(staging, { force: true, recursive: true })
   }
-} finally {
-  Fs.rmSync(shim, { force: true, recursive: true })
-}
 
 function host(): keyof typeof targets {
   const os = process.platform === 'darwin' ? 'darwin' : 'linux'
@@ -91,11 +73,10 @@ function host(): keyof typeof targets {
   return `${os}-${cpu}`
 }
 
-function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv = {}) {
+function run(command: string, args: readonly string[]) {
   const result = ChildProcess.spawnSync(command, args, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed:\n${result.stdout}`)
