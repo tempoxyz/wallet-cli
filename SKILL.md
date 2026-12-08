@@ -182,6 +182,7 @@ tempo wallet swap <AMOUNT> <TOKEN_IN> <TOKEN_OUT> --min-amount-out <MIN_AMOUNT_O
 - Submission re-quotes. Pass the reviewed `min_amount_out` as `--min-amount-out` (or `max_amount_in` as `--max-amount-in` with `--exact-out`) so a worse quote is refused; the dry run's `_next` already includes it.
 - If `requires_access_key_update` is true, ask the wallet owner to approve the printed `tempo wallet keys update` command before retrying.
 - A swap is sent only on the network the wallet is logged in on. On another `--network`, submission returns `E_USAGE` with a `tempo wallet login --network <NETWORK>` `cta`; run it, then rerun the swap.
+- Swapping a USD stablecoin into MACH buys MACH 1:1 from the MACH minter on mainnet and testnet, not the DEX; the quote's `dex` is the minter's address. MACH cannot be swapped out.
 - Always run `--dry-run` first and preserve full token addresses in the approval request.
 
 ## Send Tokens

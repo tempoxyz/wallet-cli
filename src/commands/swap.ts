@@ -1,5 +1,6 @@
 import { Cli, type z } from "incur";
 import { formatUnits, toHex } from "viem";
+import { readContract } from "viem/actions";
 import { Actions, Addresses } from "viem/tempo";
 
 import { destructive, type WalletCommand } from "../cli/command.js";
@@ -12,7 +13,7 @@ import {
   usageError,
   walletError,
 } from "../shared/errors.js";
-import { machToken } from "../shared/mach.js";
+import { machMinter, machToken } from "../shared/mach.js";
 import {
   createTempoPublicClient,
   networkFields,
@@ -40,7 +41,7 @@ import {
 
 export default {
   command: Cli.create("swap", {
-    description: "Swap TIP-20 tokens on the Tempo Stablecoin DEX",
+    description: "Swap TIP-20 tokens on the Tempo Stablecoin DEX, or buy MACH from its minter",
     globals: cliGlobals,
     args: swapArgs,
     options: swapOptions,
@@ -80,13 +81,16 @@ const slippageScale = 10_000n;
 type SwapDependencies = {
   getBalance: (options: { account: `0x${string}`; token: `0x${string}` }) => Promise<bigint>;
   getMetadata: (token: `0x${string}`) => Promise<{ decimals: number; symbol: string }>;
+  /** Quotes from target: the stablecoin DEX, or the MACH minter, which answers the DEX's quotes. */
   getBuyQuote: (options: {
     amountOut: bigint;
+    target: `0x${string}`;
     tokenIn: `0x${string}`;
     tokenOut: `0x${string}`;
   }) => Promise<bigint>;
   getSellQuote: (options: {
     amountIn: bigint;
+    target: `0x${string}`;
     tokenIn: `0x${string}`;
     tokenOut: `0x${string}`;
   }) => Promise<bigint>;
@@ -152,11 +156,16 @@ export async function swapTokens(
   if (!exactOut && input.options["max-amount-in"] !== undefined)
     throw usageError("--max-amount-in applies to --exact-out swaps; use --min-amount-out instead");
 
+  // MACH is bought from its minter, which takes the DEX's calls, and is never sold.
   const mach = machToken(selectedChainId).toLowerCase();
-  if (tokenIn === mach || tokenOut === mach)
+  if (tokenIn === mach)
     throw usageError(
-      "MACH cannot be swapped. Use 'tempo request --mach' to pay for supported services.",
+      "MACH cannot be swapped out. Use 'tempo request --mach' to pay for supported services.",
     );
+  const minter = tokenOut === mach ? machMinter(selectedChainId) : undefined;
+  if (tokenOut === mach && !minter)
+    throw usageError(`MACH cannot be bought by swap on ${networkName(selectedChainId)}.`);
+  const target = minter ?? (Addresses.stablecoinDex.toLowerCase() as `0x${string}`);
   // The provider falls back to wallet-app approval, on the chain the wallet is logged in on,
   // whenever no access key can sign the calls locally, so a swap is sent only on that chain.
   const walletChainId = storedChainId(state);
@@ -217,8 +226,8 @@ export async function swapTokens(
     "--max-amount-in",
   );
   const quote = exactOut
-    ? await runtime.getBuyQuote({ amountOut: amount, tokenIn, tokenOut })
-    : await runtime.getSellQuote({ amountIn: amount, tokenIn, tokenOut });
+    ? await runtime.getBuyQuote({ amountOut: amount, target, tokenIn, tokenOut })
+    : await runtime.getSellQuote({ amountIn: amount, target, tokenIn, tokenOut });
   // A reviewed bound only tightens the slippage bound; a quote that cannot meet it is refused.
   if (reviewedMinOut !== undefined && quote < reviewedMinOut)
     throw quoteMovedError(
@@ -256,12 +265,13 @@ export async function swapTokens(
 
   const approve = Actions.token.approve.call({
     amount: maxAmountIn,
-    spender: Addresses.stablecoinDex,
+    spender: target,
     token: tokenIn,
   });
-  const swap = exactOut
+  const swapCall = exactOut
     ? Actions.dex.buy.call({ amountOut, maxAmountIn, tokenIn, tokenOut })
     : Actions.dex.sell.call({ amountIn, minAmountOut, tokenIn, tokenOut });
+  const swap = { ...swapCall, to: target };
   const calls = [approve, swap] as const;
   // The chain's remaining limit, not the stored one: earlier spends draw it down, and a key that
   // cannot cover the swap leaves the provider to ask the wallet app to approve it. Without a key
@@ -277,7 +287,7 @@ export async function swapTokens(
     ...networkFields(selectedChainId),
     mode: exactOut ? ("exact_out" as const) : ("exact_in" as const),
     from: account.address.toLowerCase(),
-    dex: Addresses.stablecoinDex.toLowerCase(),
+    dex: target,
     token_in: tokenIn,
     token_in_symbol: metadataIn.symbol,
     token_out: tokenOut,
@@ -318,7 +328,7 @@ export async function swapTokens(
           { network },
         )
       : nextStep(
-          `The active access key cannot spend the ${keySpend} ${nameIn} this swap needs: its approve and the DEX's pull of up to ${output.max_amount_in} each count toward the limit. Ask the wallet owner to run the next command, then rerun this dry run to review the swap.`,
+          `The active access key cannot spend the ${keySpend} ${nameIn} this swap needs: its approve and the pull of up to ${output.max_amount_in} each count toward the limit. Ask the wallet owner to run the next command, then rerun this dry run to review the swap.`,
           ["wallet", "keys", "update", key.address, "--token", tokenIn, "--limit", keySpend],
           { network },
         );
@@ -376,11 +386,11 @@ function defaultDependencies(network: Network): SwapDependencies {
     async getMetadata(token) {
       return Actions.token.getMetadata(client, { token });
     },
-    async getBuyQuote(options) {
-      return Actions.dex.getBuyQuote(client, options);
+    async getBuyQuote({ target, ...options }) {
+      return readContract(client, { ...Actions.dex.getBuyQuote.call(options), address: target });
     },
-    async getSellQuote(options) {
-      return Actions.dex.getSellQuote(client, options);
+    async getSellQuote({ target, ...options }) {
+      return readContract(client, { ...Actions.dex.getSellQuote.call(options), address: target });
     },
     async submit(options) {
       const provider = await createProvider({ network: options.network });

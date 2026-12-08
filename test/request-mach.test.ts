@@ -311,6 +311,24 @@ it("runs the actual SDK MACH route and sends only the validated credential", asy
   expect(sendTransactionSync).not.toHaveBeenCalled();
 });
 
+it("pays a charge's server memo on its transfer instead of the attribution memo", async () => {
+  const memo = `0x${"ab".repeat(32)}` as const;
+  const selected = offer({ methodDetails: { chainId: 4217, memo } });
+  const service = await server([selected]);
+
+  await runRequest(["--max-spend", "0.015", service.url], { stdout: { write: () => true } });
+
+  expect(service.paid).toHaveLength(1);
+  const parameters = vi.mocked(prepareTransactionRequest).mock.calls[0]![1] as unknown as {
+    calls: { to: string; data: `0x${string}` }[];
+  };
+  expect(parameters.calls).toHaveLength(1);
+  expect(decodeFunctionData({ abi: Abis.tip20, data: parameters.calls[0]!.data })).toMatchObject({
+    functionName: "transferWithMemo",
+    args: [recipient, 15000n, memo],
+  });
+});
+
 describe("a MACH route that does not simulate for the first offer's currency", () => {
   const swapAbi = parseAbi([
     "function swapTo(address inputToken,uint256 amount,address targetToken,address recipient,bytes32 memo)",
@@ -1327,14 +1345,15 @@ describe("transferMach", () => {
     await expect(
       transferMach({
         options: {
-          "mpp-challenge": Challenge.serialize(offer({}, { id: "mach\u009d\u200b-offer" })),
+          // mppx serializes no character above U+00FF, so a soft hyphen is the invisible one.
+          "mpp-challenge": Challenge.serialize(offer({}, { id: "mach\u009d\u00ad-offer" })),
           "max-spend": "0.015",
         },
       }),
     ).rejects.toMatchObject({
       code: "E_PAYMENT_OUTCOME_UNKNOWN",
       message:
-        'MACH settlement did not return a confirmed result. Check challenge "mach\\u009d\\u200b-offer" with the provider before retrying.',
+        'MACH settlement did not return a confirmed result. Check challenge "mach\\u009d\\u00ad-offer" with the provider before retrying.',
     });
   });
 });

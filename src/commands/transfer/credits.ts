@@ -201,6 +201,10 @@ function buildMppCreditsTransfer(options: {
     (!Array.isArray(methodDetails.splits) || methodDetails.splits.length > 0)
   )
     throw usageError("MPP split payments are not supported with --credits");
+  // Only a signed transaction can pay a challenge that sets its own memo, and servers reject a
+  // pushed transfer for it (req-tempo-charge-047, -049). --credits can only push.
+  if (methodDetails.memo !== undefined)
+    throw usageError("MPP challenges that set a memo are not supported with --credits");
   const modes = methodDetails.supportedModes;
   if (
     modes !== undefined &&
