@@ -7,8 +7,11 @@
 import * as Config from '../Config.ts'
 import * as Context from '../Context.ts'
 import * as Errors from '../Errors.ts'
+import * as Network from '../Network.ts'
 import * as Rpc from '../Rpc.ts'
+import * as Sessions from '../Sessions.ts'
 import * as Tokens from '../Tokens.ts'
+import * as Fetch from './Fetch.ts'
 import * as Flags from './Flags.ts'
 import * as Offers from './Offers.ts'
 import * as Output from './Output.ts'
@@ -19,11 +22,25 @@ export async function execute(options: execute.Options) {
   const { flags } = options
   // The payer's first request receives the 402 response that the CLI already holds.
   let replay: Response | undefined
+  // The offer that the CLI selected. The payer sees only its challenges, so it pays no other offer.
+  let selected: Offers.Offer | undefined
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const held = replay
     replay = undefined
-    if (held) return held
-    return globalThis.fetch(input, init)
+    const response = await (async () => {
+      if (held) return held
+      // A paid request carries a credential, which stays on the origin that asked for it.
+      if (typeof input === 'string' || input instanceof URL)
+        return (
+          await Fetch.send(input.toString(), {
+            follow: Boolean(flags.location),
+            init: init ?? {},
+            sameOriginOnly: true,
+          })
+        ).response
+      return globalThis.fetch(input, { ...init, redirect: 'manual' })
+    })()
+    return selected ? Offers.only(response, selected) : response
   }
   const context = Context.from(options.command, { mpp: { fetch } })
   const env = context.env
@@ -39,7 +56,10 @@ export async function execute(options: execute.Options) {
   }
   if (flags.verbose) process.stderr.write(`> ${plan.init.method} ${plan.url}\n`)
 
-  const first = await send(plan.url, plan.init)
+  const sent = await Fetch.send(plan.url, { follow: Boolean(flags.location), init: plan.init })
+  const first = sent.response
+  // The URL that answered, after any redirects of `-L`. A payment goes to it.
+  const url = sent.url
   if (flags.verbose) process.stderr.write(`< HTTP ${first.status}\n`)
 
   if (first.status !== 402) {
@@ -67,6 +87,22 @@ export async function execute(options: execute.Options) {
     return deliver({ flags, plan, response: first, started, target })
   }
 
+  if (sent.crossOrigin && !flags.allowCrossOriginPayment && !flags.dryRun) {
+    await first.body?.cancel().catch(() => undefined)
+    throw Errors.from(
+      'E_PAYMENT',
+      `${plan.url} redirected to ${new URL(url).origin}, another origin, which asks for a payment. To pay it, run the command again with --allow-cross-origin-payment.`,
+      {
+        cta: [
+          {
+            command: `tempo request --allow-cross-origin-payment -L ${plan.url}`,
+            description: `Pay ${new URL(url).origin}`,
+          },
+        ],
+      },
+    )
+  }
+
   const offers = await Offers.parse(first)
   const network = context.network
   const token = flags.mach
@@ -77,16 +113,21 @@ export async function execute(options: execute.Options) {
     : flags.paymentToken
       ? (await Tokens.resolve(network, flags.paymentToken)).address
       : undefined
+  const listed = await Tokens.list(network.chainId)
   const offer = Offers.select(offers, {
+    allowed: listed
+      .filter((entry) => entry.currency === 'USD' || entry.symbol === 'MACH')
+      .map((entry) => entry.address),
     chainId: network.chainId,
     intent: flags.paymentIntent,
     network: network.name,
     token,
   })
+  selected = offer
   const cap = Flags.maxSpend({ env, flag: flags.maxSpend, saved: Config.read({ env }).maxSpend })
   const capRaw = Tokens.parse(cap.value)
   const amount = Offers.amount(offer)
-  const origin = new URL(plan.url).origin
+  const origin = new URL(url).origin
   const privateKey = flags.privateKey
     ? { source: 'flag' as const, value: flags.privateKey }
     : env.TEMPO_PRIVATE_KEY
@@ -112,9 +153,9 @@ export async function execute(options: execute.Options) {
         : undefined
     const spend =
       offer.intent === 'session' ? (reused ? BigInt(reused.cumulative) + amount : amount) : amount
-    const listed = (await Tokens.list(network.chainId)).find(
+    const symbol = listed.find(
       (entry) => entry.address.toLowerCase() === Offers.token(offer),
-    )
+    )?.symbol
     const balance = payer
       ? await Rpc.balances(network, {
           account: payer.account,
@@ -143,7 +184,7 @@ export async function execute(options: execute.Options) {
           signer: payer
             ? { account: payer.account, address: payer.signer, source: payer.source }
             : { account: null, address: null, source: privateKey?.source ?? 'key' },
-          symbol: listed?.symbol ?? null,
+          symbol: symbol ?? null,
           token: Offers.token(offer),
           withinBudget: recurring && !cap.explicit ? null : spend <= capRaw,
         },
@@ -167,12 +208,27 @@ export async function execute(options: execute.Options) {
       {
         cta: [
           {
-            command: `tempo request --max-spend ${Tokens.format(amount)} ${plan.url}`,
+            command: `tempo request --max-spend ${Tokens.format(amount)} ${url}`,
             description: `Allow a payment of ${Tokens.format(amount)}`,
           },
         ],
       },
     )
+
+  // A free charge signs a proof for the challenge's realm, so only the realm's own origin may ask.
+  if (offer.intent === 'charge' && amount === 0n) {
+    const target = new URL(url)
+    const owns =
+      target.protocol === 'https:' &&
+      target.port === '' &&
+      /^[!-~]+$/.test(offer.realm) &&
+      target.hostname === offer.realm.toLowerCase()
+    if (!owns && !flags.trustProofRealm.includes(offer.realm))
+      throw Errors.from(
+        'E_PAYMENT',
+        `${target.origin} asks for a proof for the realm "${offer.realm}", which it does not own. If it serves that realm, run the command again with --trust-proof-realm ${offer.realm}.`,
+      )
+  }
 
   const payer = await Pay.payer(context, {
     limit: { amount: cap.value, token: Offers.token(offer) },
@@ -186,7 +242,7 @@ export async function execute(options: execute.Options) {
       init: plan.init,
       maxSpend: cap.value,
       offer,
-      url: plan.url,
+      url,
     })
     const receipt = response.ok ? await Pay.receipt(response) : undefined
     const payment = receipt
@@ -206,77 +262,103 @@ export async function execute(options: execute.Options) {
     return
   }
 
-  const reused = Pay.reusable(env, {
-    chainId: network.chainId,
-    offer,
-    origin,
-    signer: payer.signer,
-  })
-  if (reused && BigInt(reused.cumulative) + amount > capRaw)
-    throw Errors.from(
-      'E_LIMIT_EXCEEDED',
-      `The session would spend ${Tokens.format(BigInt(reused.cumulative) + amount)} in total, more than the spending cap of ${cap.value}. Pass a higher --max-spend, or close the session.`,
-      {
-        cta: [
-          {
-            command: `tempo wallet sessions close ${reused.channelId}`,
-            description: 'Close the session',
-          },
-        ],
-      },
-    )
-  const manager = await Pay.session(payer, {
-    env,
-    fetch,
-    maxDeposit: cap.value,
-    network,
-    url: plan.url,
-  })
-  const session = reused ? 'reuse' : 'open'
-  // A private key's access key lives for this run only, so no later run can pay on or close its
-  // channel. The run closes the channel through the service, which returns the unspent deposit.
-  const settle = async () => {
-    if (payer.source === 'key' || !manager.opened) return
-    await manager.close().then(
-      () => log('Closed the session, and returned the unspent deposit'),
-      (error: unknown) => log(`Warning: the session stays open: ${(error as Error).message}`),
-    )
-  }
-
-  if (flags.sse || flags.sseJson) {
-    const events = await manager.sse(plan.url, plan.init as never).catch((error: unknown) => {
-      throw Pay.refusal(error)
-    })
-    const lines = flags.sseJson ? Output.dataJson(events) : passthrough(events)
-    await Output.stream(target, lines)
-    log(`Paid ${Tokens.format(manager.cumulative)} in total on session ${manager.channelId ?? ''}`)
-    return settle()
-  }
-
-  const response = (await manager.fetch(plan.url, plan.init).catch((error: unknown) => {
-    throw Pay.refusal(error)
-  })) as Response & { receipt?: Record<string, unknown> | null }
-  const payment = response.ok
-    ? {
-        amount: Tokens.format(amount),
-        chainId: network.chainId,
-        channelId: manager.channelId ?? null,
-        cumulative: Tokens.format(manager.cumulative),
-        intent: 'session',
-        network: network.name,
-        payer: payer.account,
-        session,
-        token: Offers.token(offer),
-      }
-    : undefined
+  // One run at a time pays on the sessions of an origin, so no two sign vouchers on one channel.
+  const release = Sessions.lock(env, { origin })
   try {
-    await deliver({ flags, paid: true, payer, payment, plan, response, started, target })
-    if (payment)
-      log(
-        `Paid ${payment.amount} on session ${payment.channelId} (${session}), ${payment.cumulative} in total`,
-      )
+    await paySession()
   } finally {
-    await settle()
+    release()
+  }
+
+  async function paySession() {
+    const reused = Pay.reusable(env, {
+      chainId: network.chainId,
+      offer,
+      origin,
+      signer: payer.signer,
+    })
+    if (reused && BigInt(reused.cumulative) + amount > capRaw)
+      throw Errors.from(
+        'E_LIMIT_EXCEEDED',
+        `The session would spend ${Tokens.format(BigInt(reused.cumulative) + amount)} in total, more than the spending cap of ${cap.value}. Pass a higher --max-spend, or close the session.`,
+        {
+          cta: [
+            {
+              command: Network.command(network, `tempo wallet sessions close ${reused.channelId}`),
+              description: 'Close the session',
+            },
+          ],
+        },
+      )
+    const manager = await Pay.session(payer, {
+      env,
+      fetch,
+      maxDeposit: cap.value,
+      network,
+      url,
+    })
+    const session = reused ? 'reuse' : 'open'
+    // A private key's access key lives for this run only, so no later run can pay on or close its
+    // channel. The run closes the channel through the service, which returns the unspent deposit.
+    // The record stays until the chain shows the channel finalized, so `sessions close` can recover it.
+    const settle = async () => {
+      if (payer.source === 'key' || !manager.opened) return
+      const record = Sessions.list(env, { chainId: network.chainId }).find(
+        (entry) => entry.channelId.toLowerCase() === manager.channelId?.toLowerCase(),
+      )
+      try {
+        await manager.close()
+        const [state] = record ? (await Sessions.onChain(network, [record])).states : []
+        if (!record || !state?.finalized) {
+          log(
+            'Warning: the service accepted the close, but the chain does not show it yet. Run `tempo wallet sessions sync` later to confirm it.',
+          )
+          return
+        }
+        Sessions.remove(env, record)
+        log('Closed the session, and returned the unspent deposit')
+      } catch (error) {
+        log(`Warning: the session stays open: ${(error as Error).message}`)
+      }
+    }
+
+    try {
+      if (flags.sse || flags.sseJson) {
+        const events = await manager.sse(url, plan.init as never).catch((error: unknown) => {
+          throw Pay.refusal(error)
+        })
+        const lines = flags.sseJson ? Output.dataJson(events) : passthrough(events)
+        await Output.stream(target, lines)
+        log(
+          `Paid ${Tokens.format(manager.cumulative)} in total on session ${manager.channelId ?? ''}`,
+        )
+        return
+      }
+
+      const response = (await manager.fetch(url, plan.init).catch((error: unknown) => {
+        throw Pay.refusal(error)
+      })) as Response & { receipt?: Record<string, unknown> | null }
+      const payment = response.ok
+        ? {
+            amount: Tokens.format(amount),
+            chainId: network.chainId,
+            channelId: manager.channelId ?? null,
+            cumulative: Tokens.format(manager.cumulative),
+            intent: 'session',
+            network: network.name,
+            payer: payer.account,
+            session,
+            token: Offers.token(offer),
+          }
+        : undefined
+      await deliver({ flags, paid: true, payer, payment, plan, response, started, target })
+      if (payment)
+        log(
+          `Paid ${payment.amount} on session ${payment.channelId} (${session}), ${payment.cumulative} in total`,
+        )
+    } finally {
+      await settle()
+    }
   }
 }
 
@@ -294,28 +376,6 @@ export declare namespace execute {
 /** Yields each event's data of a paid stream as it arrived, one event to a line. */
 async function* passthrough(events: AsyncIterable<string>) {
   for await (const data of events) yield `data: ${data}\n\n`
-}
-
-/**
- * Sends a request.
- *
- * @throws {Errors.CliError} With `E_NETWORK`, when the request fails or times out.
- */
-async function send(url: string, init: RequestInit) {
-  try {
-    return await fetch(url, init)
-  } catch (error) {
-    const reason =
-      (error as { cause?: { message?: string } }).cause?.message ?? (error as Error).message
-    const timeout = (error as Error).name === 'TimeoutError'
-    throw Errors.from(
-      'E_NETWORK',
-      `The ${timeout ? 'request timed out' : `request to ${url} failed: ${reason}`}. Check the URL and the network.`,
-      {
-        cause: error,
-      },
-    )
-  }
 }
 
 /**

@@ -11,6 +11,8 @@ import type * as Network from './Network.ts'
 export type Token = {
   /** The TIP-20 contract. */
   address: `0x${string}`
+  /** The currency that the token tracks, such as `USD`. Absent for MACH and for an unlisted address. */
+  currency?: string | undefined
   /** The token's decimals. Every TIP-20 has 6. */
   decimals: number
   /** The token's symbol, such as `USDC.e`. Absent for an address outside the list. */
@@ -34,7 +36,13 @@ export async function list(chainId: number): Promise<readonly Token[]> {
     const addresses = token.addresses as Record<number, `0x${string}` | undefined>
     if (chainId === 1337 && !localSymbols.has(token.symbol)) continue
     const address = addresses[chainId === 1337 ? localFallback : chainId]
-    if (address) result.push({ address, decimals: token.decimals, symbol: token.symbol })
+    if (address)
+      result.push({
+        address,
+        currency: token.currency,
+        decimals: token.decimals,
+        symbol: token.symbol,
+      })
   }
   const mach = await machAddress(chainId)
   if (mach) result.push({ address: mach, decimals: 6, symbol: 'MACH' })

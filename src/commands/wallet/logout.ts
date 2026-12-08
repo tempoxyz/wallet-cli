@@ -10,6 +10,7 @@ import { Cli, z } from 'incur'
 import * as Context from '../../internal/Context.ts'
 import * as Errors from '../../internal/Errors.ts'
 import * as Keys from '../../internal/Keys.ts'
+import * as Login from '../../internal/Login.ts'
 import * as Process from '../../internal/Process.ts'
 
 export default Cli.command({
@@ -46,6 +47,8 @@ export default Cli.command({
   }),
   async run(c) {
     const context = Context.from(c)
+    // A pending `login --no-wait` would sign this machine in again once its code is approved.
+    Login.cancelPending(context.network, context.env)
     const accounts = await context.accounts()
     const store = accounts.config.store as never
     const session = await accounts.session.get().catch(() => undefined)

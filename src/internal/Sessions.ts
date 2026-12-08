@@ -6,6 +6,7 @@
  * in once, so their deposits stay closable.
  * @module
  */
+import * as Crypto from 'node:crypto'
 import * as Fs from 'node:fs'
 import * as Path from 'node:path'
 
@@ -122,10 +123,79 @@ function write(env: NodeJS.ProcessEnv, file: File) {
   Fs.renameSync(temporary, target)
 }
 
-/** Applies `fn` to the stored sessions, and writes the result. */
+/**
+ * Applies `fn` to the stored sessions, and writes the result. A lock file serializes the read and
+ * the write across processes, so two runs never drop each other's channels.
+ */
 function update(env: NodeJS.ProcessEnv, fn: (sessions: Record[]) => Record[]) {
-  const file = read(env)
-  write(env, { ...file, sessions: fn(file.sessions) })
+  const release = acquire(`${path(env)}.lock`, { timeout: 10_000 })
+  try {
+    const file = read(env)
+    write(env, { ...file, sessions: fn(file.sessions) })
+  } finally {
+    release()
+  }
+}
+
+/**
+ * Locks the payment sessions of `options.origin` against other processes, so two runs never sign
+ * vouchers on one channel at once. Waits up to 30 seconds. Returns the function that releases it.
+ *
+ * @throws {Errors.CliError} With `E_RUNTIME`, when another process holds the lock for 30 seconds.
+ */
+export function lock(env: NodeJS.ProcessEnv, options: { origin: string }) {
+  const id = Crypto.createHash('sha256').update(options.origin).digest('hex').slice(0, 16)
+  return acquire(Path.join(Config.home(env), 'wallet', `session-${id}.lock`), { timeout: 30_000 })
+}
+
+/**
+ * Creates the lock file `file` with this process's ID, and waits while a live process holds it.
+ * Returns the function that removes it.
+ *
+ * @throws {Errors.CliError} With `E_RUNTIME`, when the lock stays taken for `options.timeout`.
+ */
+function acquire(file: string, options: { timeout: number }) {
+  Fs.mkdirSync(Path.dirname(file), { mode: 0o700, recursive: true })
+  const deadline = Date.now() + options.timeout
+  for (;;) {
+    try {
+      Fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 })
+      return () => Fs.rmSync(file, { force: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    // A process that died while it held the lock leaves it behind.
+    if (!held(file)) Fs.rmSync(file, { force: true })
+    else if (Date.now() > deadline)
+      throw Errors.from(
+        'E_RUNTIME',
+        `Another tempo process holds ${file}. Wait for it to finish, then try again.`,
+      )
+    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+  }
+}
+
+/** Returns whether a live process holds the lock file `file`. */
+function held(file: string) {
+  const pid = (() => {
+    try {
+      return Number(Fs.readFileSync(file, 'utf8'))
+    } catch {
+      return undefined
+    }
+  })()
+  if (pid === undefined) return false
+  // The holder writes its ID right after it creates the file.
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    const modified = Fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    return Date.now() - modified < 5_000
+  }
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
 /** Returns the stored sessions on `chainId`, the most recently used first. */
@@ -194,9 +264,13 @@ export async function channelStore(
     record.descriptor?.authorizedSigner.toLowerCase() === options.signer.toLowerCase()
 
   return {
+    // mppx discards a channel that a server stops honoring. The record keeps its deposit, so
+    // `sessions close` can still return it. `sessions sync` removes it once the chain finalizes it.
     delete(wanted: string) {
       update(env, (sessions) =>
-        sessions.filter((record) => !(mine(record) && key(record) === wanted)),
+        sessions.map((record) =>
+          mine(record) && key(record) === wanted ? { ...record, opened: false } : record,
+        ),
       )
     },
     get(wanted: string): Entry | undefined {
@@ -495,6 +569,8 @@ export async function close(
     env: NodeJS.ProcessEnv
     finalize?: boolean | undefined
     gracePeriod: number
+    /** The network, which confirms a cooperative close. */
+    network: Network.Network
     record: Record
     state: Chain | undefined
   },
@@ -527,8 +603,20 @@ export async function close(
       }
     if (options.cooperative) {
       await closeCooperatively(client, record)
-      remove(env, record)
-      return { ...base, status: 'closed', txHash: null }
+      // The service can answer before its close lands, so only the chain confirms it.
+      const [after] = (await onChain(options.network, [record])).states
+      if (after?.finalized) {
+        remove(env, record)
+        return { ...base, status: 'closed', txHash: null }
+      }
+      put(env, { ...record, opened: false })
+      return {
+        ...base,
+        error:
+          'The service accepted the close, but the chain does not show it yet. Run `tempo wallet sessions sync` later to confirm it.',
+        status: 'failed',
+        txHash: null,
+      }
     }
     const txHash = await requestClose(client, record)
     put(env, { ...record, closeRequestedAt: now, opened: false })

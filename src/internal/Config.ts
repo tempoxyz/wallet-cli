@@ -324,7 +324,19 @@ export function read(options: { env?: NodeJS.ProcessEnv | undefined } = {}): Con
   try {
     const value = JSON.parse(text) as unknown
     if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error()
-    return value as Config
+    // The earlier CLI saved settings under their names. The next write keeps only the fields.
+    const {
+      'max-spend': legacyMaxSpend,
+      'rpc-url': legacyRpcUrls,
+      ...rest
+    } = value as Record<string, unknown>
+    return {
+      ...(typeof legacyMaxSpend === 'string' ? { maxSpend: legacyMaxSpend } : {}),
+      ...(typeof legacyRpcUrls === 'object' && legacyRpcUrls !== null
+        ? { rpcUrls: legacyRpcUrls as Config['rpcUrls'] }
+        : {}),
+      ...rest,
+    } as Config
   } catch {
     throw Errors.usage(
       `The config file ${file} holds no valid JSON object. Fix it, or remove it to reset every setting.`,

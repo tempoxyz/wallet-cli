@@ -8,6 +8,7 @@ import { Cli, z } from 'incur'
 
 import * as Context from '../../internal/Context.ts'
 import * as Login from '../../internal/Login.ts'
+import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
 import * as Swap from '../../internal/Swap.ts'
 
@@ -119,8 +120,14 @@ export default Cli.command({
       {
         cta: {
           commands: [
-            { command: `tx status ${sent.hash}`, description: 'Show the transaction' },
-            { command: 'balance', description: 'Show the balances' },
+            {
+              command: Network.command(context.network, `tx status ${sent.hash}`),
+              description: 'Show the transaction',
+            },
+            {
+              command: Network.command(context.network, 'balance'),
+              description: 'Show the balances',
+            },
           ],
         },
       },

@@ -12,6 +12,12 @@ import { pipeline } from 'node:stream/promises'
 
 import * as Errors from '../Errors.ts'
 
+/** The most bytes of one line of a server-sent event stream, without its line ending. */
+const maxSseLineBytes = 1_048_576
+
+/** The most bytes of one event's data, with the line feeds that join its `data:` lines. */
+const maxSseEventBytes = 4_194_304
+
 /** Where the body goes: a file, or stdout. */
 export type Target = {
   /** The file of `-o` or `-O`. Absent for stdout. */
@@ -71,20 +77,26 @@ export async function* body(response: Response) {
 
 /**
  * Yields each server-sent event of `chunks` as a line of JSON: its `event` name, its `data`, parsed
- * as JSON where it is JSON, and the time it arrived.
+ * as JSON where it is JSON, and the time it arrived. Stops the stream at a line of more than 1 MiB
+ * or an event of more than 4 MiB.
+ *
+ * @throws {Errors.CliError} With `E_NETWORK`, when a line or an event exceeds its limit.
  */
 export async function* sseJson(chunks: AsyncIterable<string | Uint8Array>) {
   const decoder = new TextDecoder()
   let pending = ''
   let event = 'data'
   let data: string[] = []
+  let size = 0
   const line = (text: string) => {
+    if (Buffer.byteLength(text) > maxSseLineBytes) throw tooLarge('line', maxSseLineBytes)
     if (text === '') {
       if (data.length === 0) return undefined
       const joined = data.join('\n')
       const out = `${JSON.stringify({ data: parse(joined), event, ts: new Date().toISOString() })}\n`
       event = 'data'
       data = []
+      size = 0
       return out
     }
     const separator = text.indexOf(':')
@@ -92,7 +104,11 @@ export async function* sseJson(chunks: AsyncIterable<string | Uint8Array>) {
     const raw = separator < 0 ? '' : text.slice(separator + 1)
     const value = raw.startsWith(' ') ? raw.slice(1) : raw
     if (field === 'event') event = value || 'data'
-    else if (field === 'data') data.push(value)
+    else if (field === 'data') {
+      size += Buffer.byteLength(value) + (data.length > 0 ? 1 : 0)
+      if (size > maxSseEventBytes) throw tooLarge('event', maxSseEventBytes)
+      data.push(value)
+    }
     return undefined
   }
   for await (const chunk of chunks) {
@@ -104,16 +120,30 @@ export async function* sseJson(chunks: AsyncIterable<string | Uint8Array>) {
       const out = line(text)
       if (out) yield out
     }
+    // A line without its end yet must not grow past the limit.
+    if (Buffer.byteLength(pending) > maxSseLineBytes) throw tooLarge('line', maxSseLineBytes)
   }
 }
 
 /**
  * Yields the data of each event of mppx's paid stream as a line of JSON, as {@link sseJson} writes
- * an unpaid stream's events.
+ * an unpaid stream's events. Stops the stream at an event of more than 4 MiB.
+ *
+ * @throws {Errors.CliError} With `E_NETWORK`, when an event exceeds its limit.
  */
 export async function* dataJson(events: AsyncIterable<string>) {
-  for await (const data of events)
+  for await (const data of events) {
+    if (Buffer.byteLength(data) > maxSseEventBytes) throw tooLarge('event', maxSseEventBytes)
     yield `${JSON.stringify({ data: parse(data), event: 'data', ts: new Date().toISOString() })}\n`
+  }
+}
+
+/** Returns the error of a server-sent event `part` that exceeds `limit` bytes. */
+function tooLarge(part: 'event' | 'line', limit: number) {
+  return Errors.from(
+    'E_NETWORK',
+    `The server sent an event stream ${part} of more than ${limit} bytes, so tempo request stopped reading it.`,
+  )
 }
 
 /** Returns `text` parsed as JSON, or as it is. */

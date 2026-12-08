@@ -16,10 +16,11 @@ async function balance(home: string, token: string) {
 
 describe('swap', () => {
   let home: string
+  let login: Awaited<ReturnType<typeof Users.login>>
 
   beforeAll(async () => {
     home = Env.home()
-    await Users.login({
+    login = await Users.login({
       args: ['--limit', '50:pathUSD', '--limit', '50:alphaUSD', '--scope', 'dex'],
       home,
     })
@@ -105,6 +106,17 @@ describe('swap', () => {
 
     expect(run.exitCode).toBe(0)
     expect(run.json).toMatchObject({ status: 'success', tokenOutSymbol: 'OUSD' })
+  })
+
+  test('keys refresh keeps --scope dex, so the new login key still swaps', async () => {
+    const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], { home })
+    await Users.approveCode(running, { name: 'refresh', user: login.user })
+    const refreshed = await running.done
+    const run = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--yes'], { home })
+
+    expect(refreshed.exitCode, refreshed.stdout + refreshed.stderr).toBe(0)
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(run.json).toMatchObject({ status: 'success' })
   })
 
   test('fails with E_LIMIT_EXCEEDED when the quote misses a reviewed bound', async () => {

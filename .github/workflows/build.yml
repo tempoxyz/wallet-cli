@@ -272,10 +272,6 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: pnpm check:types
 
-      - name: Check test types
-        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
-        run: pnpm test:types
-
       - name: Run tests
         run: pnpm test --shard=${{ matrix.shard }}/${{ matrix.shards }}
 

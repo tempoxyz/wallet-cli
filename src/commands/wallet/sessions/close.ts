@@ -8,6 +8,7 @@ import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
+import * as Network from '../../../internal/Network.ts'
 import * as Process from '../../../internal/Process.ts'
 import * as Sessions from '../../../internal/Sessions.ts'
 
@@ -123,6 +124,7 @@ export default Cli.command({
           env,
           finalize: c.options.finalize,
           gracePeriod,
+          network,
           record,
           state: states[index],
         }),
@@ -145,11 +147,14 @@ export default Cli.command({
           commands: pending
             ? [
                 {
-                  command: `sessions close ${pending.channelId} --finalize --yes`,
+                  command: Network.command(
+                    network,
+                    `sessions close ${pending.channelId} --finalize --yes`,
+                  ),
                   description: `Withdraw the deposit in ${pending.remainingSeconds ?? gracePeriod} seconds`,
                 },
               ]
-            : [{ command: 'balance', description: 'Show the balances' }],
+            : [{ command: Network.command(network, 'balance'), description: 'Show the balances' }],
         },
       },
     )

@@ -400,6 +400,125 @@ describe('request', () => {
   })
 })
 
+describe('request guards', () => {
+  test('-L keeps only the negotiation headers across origins, and the receiving origin sees no secret', async () => {
+    const run = await Cli.run(
+      [
+        'request',
+        '-L',
+        '-H',
+        'X-Api-Key: secret',
+        '-H',
+        'Accept: application/json',
+        '--bearer',
+        'token',
+        server.url('/cross?path=/echo'),
+      ],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json.headers).toMatchObject({ accept: 'application/json' })
+    expect(run.json.headers['user-agent']).toMatch(/^tempo-request\//)
+    expect(run.json.headers).not.toHaveProperty('x-api-key')
+    expect(run.json.headers).not.toHaveProperty('authorization')
+  })
+
+  test('-L refuses to send a body through a 307 to another origin', async () => {
+    const run = await Cli.run(
+      ['request', '-L', '-d', 'secret=1', server.url('/cross?path=/echo&status=307')],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode).not.toBe(0)
+    expect(failure(run)).toMatchObject({ code: 'E_NETWORK' })
+    expect(failure(run).message).toContain(server.other('').replace(/\/$/, ''))
+  })
+
+  test('refuses a 402 behind a redirect to another origin, unless --allow-cross-origin-payment', async () => {
+    const home = Env.home()
+    const refused = await Cli.run(['request', '-L', server.url('/cross?path=/charge')], { home })
+    const quote = await Cli.run(['request', '-L', '--dry-run', server.url('/cross?path=/charge')], {
+      home,
+    })
+    const allowed = await Cli.run(
+      ['request', '-L', '--allow-cross-origin-payment', server.url('/cross?path=/charge')],
+      { home },
+    )
+
+    expect(failure(refused)).toMatchObject({ code: 'E_PAYMENT' })
+    expect(failure(refused).message).toContain('another origin, which asks for a payment')
+    expect(quote.exitCode, quote.stderr).toBe(0)
+    expect(quote.json).toMatchObject({ amount: '0.01', paymentRequired: true })
+    // Past the redirect check, the payment needs a login.
+    expect(failure(allowed)).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+  })
+
+  test('signs a free proof only for a realm that the URL owns, or one that --trust-proof-realm names', async () => {
+    const privateKey = generatePrivateKey()
+    const home = Env.home()
+    const refused = await Cli.run(['request', '--private-key', privateKey, server.url('/zero')], {
+      home,
+    })
+    const trusted = await Cli.run(
+      [
+        'request',
+        '--private-key',
+        privateKey,
+        '--trust-proof-realm',
+        '127.0.0.1',
+        server.url('/zero'),
+      ],
+      { home },
+    )
+
+    expect(failure(refused)).toMatchObject({
+      code: 'E_PAYMENT',
+      message: `${server.origin} asks for a proof for the realm "127.0.0.1", which it does not own. If it serves that realm, run the command again with --trust-proof-realm 127.0.0.1.`,
+    })
+    // The server checks a proof against the access key's registration on chain, which a new
+    // access key does not have yet. The CLI signs and sends the proof, and the server answers.
+    expect(failure(trusted).message).toMatch(/^The server refused the payment: /)
+  })
+
+  test('refuses an offer in a token outside the listed USD tokens, which --max-spend cannot cap', async () => {
+    const run = await Cli.run(['request', server.url('/uncapped')], { home: Env.home() })
+
+    expect(failure(run)).toMatchObject({
+      code: 'E_LIMIT_EXCEEDED',
+      message:
+        'The server asks for a charge in 0x20c000000000000000000000000000000000dead, which is no listed USD token or MACH, so --max-spend cannot cap it. Use a service that accepts a USD stablecoin.',
+    })
+  })
+
+  test('--sse-json stops at a line of more than 1 MiB', async () => {
+    const run = await Cli.run(['request', '--sse-json', server.url('/events/huge')], {
+      home: Env.home(),
+    })
+
+    expect(failure(run)).toMatchObject({
+      code: 'E_NETWORK',
+      message:
+        'The server sent an event stream line of more than 1048576 bytes, so tempo request stopped reading it.',
+    })
+    expect(run.stdout).toBe('')
+  })
+
+  test('strips terminal escape sequences from a refusal that quotes the server', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(['request', '--private-key', privateKey, server.url('/refuse')], {
+      home: Env.home(),
+    })
+
+    expect(failure(run)).toMatchObject({
+      code: 'E_PAYMENT',
+      message: 'The server refused the payment: Refused for a test.',
+    })
+    expect(run.stderr).not.toMatch(/[\u001b\u0007\u009b]/)
+  })
+})
+
 describe('request as a logged-in user', () => {
   const home = Env.home()
   let account: `0x${string}`
@@ -464,6 +583,16 @@ describe('request as a logged-in user', () => {
     expect(
       sessions.json.sessions.filter((entry: { origin: string }) => entry.origin === server.origin),
     ).toHaveLength(1)
+  })
+
+  test('--payment-token pays the session offer in that token, and no earlier offer', async () => {
+    const run = await Cli.run(
+      ['request', '--payment-token', 'pathUSD', '--max-spend', '1', server.url('/session/multi')],
+      { home },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toEqual({ content: 'Paid the pathUSD session.' })
   })
 
   test('refuses a reused session whose total would pass --max-spend', async () => {

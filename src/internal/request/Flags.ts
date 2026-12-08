@@ -21,6 +21,10 @@ export const args = z.object({
 
 /** The options. */
 export const options = z.object({
+  allowCrossOriginPayment: z
+    .boolean()
+    .optional()
+    .describe('Pay a 402 that a redirect to another origin returned'),
   bearer: z.string().optional().describe('Send an Authorization bearer token'),
   compressed: z.boolean().optional().describe('Request a compressed response'),
   data: z.array(z.string()).default([]).describe('Send POST data. @file reads it from a file'),
@@ -74,6 +78,10 @@ export const options = z.object({
     .number()
     .optional()
     .describe('The most time that the request may take, in seconds'),
+  trustProofRealm: z
+    .array(z.string())
+    .default([])
+    .describe('Sign a free proof for this realm, although the URL does not own it'),
   user: z.string().optional().describe('Send HTTP Basic credentials, user:password'),
   userAgent: z.string().optional().describe('Send this User-Agent'),
   verbose: z.boolean().optional().describe('Show the request and the response status on stderr'),
@@ -202,7 +210,8 @@ export async function plan(url: string, options: Options): Promise<Plan> {
       ...(body !== undefined ? { body } : {}),
       headers,
       method,
-      redirect: options.location ? 'follow' : 'manual',
+      // `Fetch.send` follows redirects itself, to guard what crosses origins.
+      redirect: 'manual',
       ...(options.timeout
         ? { signal: AbortSignal.timeout(Math.ceil(options.timeout * 1000)) }
         : {}),

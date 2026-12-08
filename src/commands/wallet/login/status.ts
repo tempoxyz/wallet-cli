@@ -25,6 +25,7 @@ export default Cli.command({
   async run(c) {
     const context = Context.from(c)
     const result = await Login.wait(Login.pendingPath(context.network, context.env), {
+      network: context.network,
       attempts: c.options.maxAttempts,
       interval: c.options.interval,
     })

@@ -107,7 +107,23 @@ export function from(
   message: string,
   options: Omit<CliError.Options, 'code' | 'message'> = {},
 ) {
-  return new CliError({ ...options, code, message })
+  // A message can quote a server, so it carries no terminal control sequence.
+  return new CliError({ ...options, code, message: sanitize(message) })
+}
+
+/**
+ * Returns `text` without terminal escape sequences (CSI, OSC, DCS, and others) and without C0 and
+ * C1 control characters other than the tab and the line feed. Remote text passes through it before
+ * a terminal shows it.
+ */
+export function sanitize(text: string) {
+  return text
+    .replace(
+      // oxlint-disable-next-line no-control-regex
+      /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[PX^_][^\u001b]*(?:\u001b\\)?|\u001b./g,
+      '',
+    )
+    .replace(/[^\P{Cc}\t\n]/gu, '')
 }
 
 /** Returns an `E_USAGE` error for invalid input or configuration. */

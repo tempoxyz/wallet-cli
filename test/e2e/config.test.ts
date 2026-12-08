@@ -112,6 +112,50 @@ describe('config get', () => {
     })
   })
 
+  test("reads the earlier CLI's settings, saved under their names", async () => {
+    const home = Env.home()
+    Fs.mkdirSync(Path.join(home, 'wallet'), { recursive: true })
+    Fs.writeFileSync(
+      Path.join(home, 'wallet', 'config.json'),
+      JSON.stringify({ 'max-spend': '1', 'rpc-url': { local: rpcUrl } }),
+    )
+    const spend = await Cli.run(['wallet', 'config', 'get', 'max-spend'], {
+      env: { TEMPO_MAX_SPEND: undefined },
+      home,
+    })
+    const rpc = await Cli.run(['wallet', 'config', 'get', 'rpc-url'], {
+      env: { TEMPO_RPC_URL: undefined },
+      home,
+    })
+
+    expect(spend.json).toMatchInlineSnapshot(`
+      {
+        "max-spend": {
+          "source": "config",
+          "value": "1",
+        },
+      }
+    `)
+    expect(rpc.json).toMatchInlineSnapshot(`
+      {
+        "rpc-url": {
+          "local": {
+            "source": "config",
+            "value": "http://127.0.0.1:18545/1",
+          },
+          "mainnet": {
+            "source": "default",
+            "value": "https://rpc.tempo.xyz",
+          },
+          "testnet": {
+            "source": "default",
+            "value": "https://rpc.moderato.tempo.xyz",
+          },
+        },
+      }
+    `)
+  })
+
   test('fails with E_USAGE for a config file that holds no JSON object', async () => {
     const home = Env.home()
     Fs.mkdirSync(Path.join(home, 'wallet'), { recursive: true })

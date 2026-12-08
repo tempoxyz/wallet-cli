@@ -37,10 +37,12 @@ describe('send', () => {
         cta: {
           commands: [
             {
-              command: expect.stringMatching(/^tempo wallet tx status 0x[0-9a-f]{64}$/),
+              command: expect.stringMatching(
+                /^tempo wallet tx status 0x[0-9a-f]{64} --network local$/,
+              ),
               description: 'Show the transaction',
             },
-            { command: 'tempo wallet balance', description: 'Show the balances' },
+            { command: 'tempo wallet balance --network local', description: 'Show the balances' },
           ],
           description: 'Suggested commands:',
         },
@@ -53,11 +55,11 @@ describe('send', () => {
         "cta": {
           "commands": [
             {
-              "command": StringMatching /\\^tempo wallet tx status 0x\\[0-9a-f\\]\\{64\\}\\$/,
+              "command": StringMatching /\\^tempo wallet tx status 0x\\[0-9a-f\\]\\{64\\} --network local\\$/,
               "description": "Show the transaction",
             },
             {
-              "command": "tempo wallet balance",
+              "command": "tempo wallet balance --network local",
               "description": "Show the balances",
             },
           ],

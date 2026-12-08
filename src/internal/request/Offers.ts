@@ -49,6 +49,37 @@ export async function parse(response: Response): Promise<Offers> {
   return { tempo, unsupported: [...new Set(unsupported)] }
 }
 
+/**
+ * Returns the 402 response `response` with only the challenges like `offer`: of its intent, token,
+ * and recipient. A payer then pays no other offer. Another response returns as it is.
+ */
+export async function only(response: Response, offer: Offer): Promise<Response> {
+  if (response.status !== 402) return response
+  const { Challenge } = await import('mppx')
+  const challenges = (() => {
+    try {
+      return Challenge.fromResponseList(response)
+    } catch {
+      return []
+    }
+  })()
+  const headers = new Headers(response.headers)
+  headers.delete('www-authenticate')
+  for (const challenge of challenges)
+    if (
+      challenge.method === 'tempo' &&
+      challenge.intent === offer.intent &&
+      token(challenge as Offer) === token(offer) &&
+      challenge.request.recipient === offer.request.recipient
+    )
+      headers.append('www-authenticate', Challenge.serialize(challenge))
+  return new Response(response.body, {
+    headers,
+    status: response.status,
+    statusText: response.statusText,
+  })
+}
+
 /** Returns the base-unit amount of `offer`. */
 export function amount(offer: Offer) {
   const value = String(offer.request.amount ?? '0')
@@ -76,14 +107,17 @@ export function suggestedDeposit(offer: Offer) {
 
 /**
  * Selects the offer to pay: the one of `intent` on `chainId`, in `token` when it is set. `auto`
- * prefers a session, then a charge, then a subscription.
+ * prefers a session, then a charge, then a subscription. Only offers in an `allowed` token qualify.
  *
  * @throws {Errors.CliError} With `E_PAYMENT`, when the response offers only x402 or MPP `evm`, or
- *   no Tempo offer matches.
+ *   no Tempo offer matches. With `E_LIMIT_EXCEEDED`, when the matching offers ask only for tokens
+ *   outside `allowed`.
  */
 export function select(
   offers: Offers,
   options: {
+    /** The tokens that the spending cap counts: the listed USD tokens and MACH. */
+    allowed: readonly string[]
     chainId: number
     intent: 'auto' | Intent
     network: string
@@ -109,10 +143,19 @@ export function select(
   )
   const order: readonly Intent[] =
     options.intent === 'auto' ? ['session', 'charge', 'subscription'] : [options.intent]
+  // The spending cap counts USD, so an offer in another currency would escape it.
+  const allowed = new Set(options.allowed.map((address) => address.toLowerCase()))
+  const capped = candidates.filter((offer) => allowed.has(token(offer)))
   for (const intent of order) {
-    const found = candidates.find((offer) => offer.intent === intent)
+    const found = capped.find((offer) => offer.intent === intent)
     if (found) return found
   }
+  const uncapped = candidates.find((offer) => order.includes(offer.intent))
+  if (uncapped)
+    throw Errors.from(
+      'E_LIMIT_EXCEEDED',
+      `The server asks for a ${uncapped.intent} in ${token(uncapped)}, which is no listed USD token or MACH, so --max-spend cannot cap it. Use a service that accepts a USD stablecoin.`,
+    )
 
   const offered = offers.tempo
     .map(

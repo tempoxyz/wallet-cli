@@ -12,6 +12,7 @@ import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Login from '../../../internal/Login.ts'
+import * as Network from '../../../internal/Network.ts'
 import * as Output from '../../../internal/Output.ts'
 
 export default Cli.command({
@@ -63,6 +64,7 @@ export default Cli.command({
         ? (code) =>
             Login.writePending(pendingFile, {
               expiresAt: Date.now() + code.expiresIn * 1000,
+              pid: process.pid,
               status: 'pending',
               userCode: code.userCode,
               verificationUri: code.verificationUri,
@@ -151,7 +153,7 @@ export default Cli.command({
           cta: {
             commands: [
               {
-                command: 'login status',
+                command: Network.command(context.network, 'login status'),
                 description: 'Wait for the approval and finish the login',
               },
             ],

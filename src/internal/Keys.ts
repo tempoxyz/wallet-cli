@@ -35,6 +35,8 @@ export type Entry = {
   name: string
   /** The access key's secp256k1 private key. Present only for `local`. */
   privateKey?: `0x${string}` | undefined
+  /** The `--scope` presets that the access key may call, which a replacement keeps. */
+  scopes?: readonly string[] | undefined
 }
 
 /** A spending limit of a named access key. */

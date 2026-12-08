@@ -160,6 +160,23 @@ describe('--key', () => {
   })
 })
 
+describe('login --name', () => {
+  test('refuses the name of a created access key, which would lose its private key', async () => {
+    const before = await entry('claude')
+    const run = await Cli.run(['wallet', 'login', '--force', '--name', 'claude', '--no-browser'], {
+      home,
+    })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message:
+        'An access key named "claude" exists. Log in with another --name, or revoke it first.',
+    })
+    expect(await entry('claude')).toMatchObject({ address: before.address, kind: 'local' })
+  })
+})
+
 describe('keys update', () => {
   test('replaces the access key with one of the new limit, approved on the device page', async () => {
     const before = await entry('claude')
@@ -186,6 +203,21 @@ describe('keys update', () => {
       { home },
     )
     expect(send.exitCode, send.stdout + send.stderr).toBe(0)
+  })
+
+  test('refuses an access key whose private key an agent elsewhere holds', async () => {
+    const before = await entry('remote')
+    const run = await Cli.run(['wallet', 'keys', 'update', 'remote', '--limit', '2:pathUSD'], {
+      home,
+    })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message:
+        'The access key "remote" signs elsewhere, so this machine cannot replace it. Create a new access key with --public-key where its private key lives, then revoke this one.',
+    })
+    expect(await entry('remote')).toMatchObject({ address: before.address, kind: 'external' })
   })
 
   test('fails with E_NOT_FOUND for an unknown name', async () => {

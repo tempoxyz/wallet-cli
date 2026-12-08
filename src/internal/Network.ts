@@ -95,6 +95,14 @@ export function resolve(options: resolve.Options = {}): Network {
   }
 }
 
+/**
+ * Returns the follow-up `command` with `--network` for a network other than mainnet, so the
+ * follow-up runs on the same network as the command that suggests it.
+ */
+export function command(network: Pick<Network, 'name'>, command: string) {
+  return network.name === 'mainnet' ? command : `${command} --network ${network.name}`
+}
+
 export declare namespace resolve {
   type Options = {
     /** The saved settings. Defaults to the config file. */

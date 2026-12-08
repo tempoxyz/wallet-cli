@@ -21,6 +21,8 @@ export type Server = {
   close: () => Promise<void>
   /** The server's origin, such as `http://127.0.0.1:41234`. */
   origin: string
+  /** The URL of `path` on a second port, which is another origin with the same routes. */
+  other: (path: string) => string
   /** The payee, which receives each payment. */
   payee: `0x${string}`
   /** The URL of `path` on the server. */
@@ -116,6 +118,58 @@ export async function start(): Promise<Server> {
     const url = new URL(request.url)
     const origin = url.origin
     switch (url.pathname) {
+      // Redirects to `?path=` on the other origin, with `?status=`, which defaults to 302.
+      case '/cross': {
+        const target = `${url.origin === origins.main ? origins.other : origins.main}${url.searchParams.get('path') ?? '/echo'}`
+        return new Response(null, {
+          headers: { location: target },
+          status: Number(url.searchParams.get('status') ?? 302),
+        })
+      }
+      // An event stream whose one line passes the CLI's 1 MiB limit before it ends.
+      case '/events/huge':
+        return new Response(`data: ${'x'.repeat(1_100_000)}`, {
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      // A charge in a token outside the listed USD tokens.
+      case '/uncapped': {
+        const challenge = Challenge.from({
+          id: crypto.randomUUID(),
+          intent: 'charge',
+          method: 'tempo',
+          realm: url.hostname,
+          request: {
+            amount: '10000',
+            currency: '0x20c000000000000000000000000000000000dead',
+            methodDetails: { chainId: Chain.chain.id },
+            recipient: payee.address,
+          },
+        } as never)
+        return new Response('Payment required', {
+          headers: { 'www-authenticate': Challenge.serialize(challenge) },
+          status: 402,
+        })
+      }
+      // A charge whose server refuses each credential with terminal escape sequences in its detail.
+      case '/refuse': {
+        if (request.headers.has('authorization'))
+          return Response.json(
+            { detail: '\u001b]52;c;aGk=\u0007Refused \u001b[31mfor\u001b[0m a test.\u009b' },
+            { status: 402 },
+          )
+        const result = await payment.tempo.charge({ amount: '0.01' })(request)
+        return result.status === 402
+          ? result.challenge
+          : new Response('Unexpected', { status: 500 })
+      }
+      // A free charge, which the payer answers with a signed proof.
+      case '/zero': {
+        const result = await payment.tempo.charge({ amount: '0', description: 'A free fortune' })(
+          request,
+        )
+        if (result.status === 402) return result.challenge
+        return result.withReceipt(Response.json({ fortune: 'Free, and still true.' }))
+      }
       case '/charge': {
         const result = await payment.tempo.charge({ amount: '0.01', description: 'A fortune' })(
           request,
@@ -182,6 +236,28 @@ export async function start(): Promise<Server> {
         if (result.status === 402) return result.challenge
         return result.withReceipt(Response.json({ content: 'Paid with a voucher.' }))
       }
+      // A session in pathUSD, after an offer in alphaUSD that a payer of pathUSD must not pay.
+      case '/session/multi': {
+        const result = await payment.tempo.session({
+          amount: '0.01',
+          suggestedDeposit: '0.05',
+          unitType: 'request',
+        })(request)
+        if (result.status !== 402)
+          return result.withReceipt(Response.json({ content: 'Paid the pathUSD session.' }))
+        const [real] = Challenge.fromResponseList(result.challenge)
+        if (!real) return result.challenge
+        const decoy = Challenge.from({
+          ...real,
+          id: crypto.randomUUID(),
+          request: { ...real.request, currency: Chain.tokens.alphaUsd },
+        } as never)
+        const headers = new Headers(result.challenge.headers)
+        headers.delete('www-authenticate')
+        headers.append('www-authenticate', Challenge.serialize(decoy))
+        headers.append('www-authenticate', Challenge.serialize(real))
+        return new Response(await result.challenge.text(), { headers, status: 402 })
+      }
       case '/stream': {
         const result = await payment.tempo.session({
           amount: '0.005',
@@ -221,7 +297,7 @@ export async function start(): Promise<Server> {
     }
   }
 
-  const server = Http.createServer(async (request, response) => {
+  const listener = async (request: Http.IncomingMessage, response: Http.ServerResponse) => {
     try {
       await NodeListener.sendResponse(
         response,
@@ -232,19 +308,34 @@ export async function start(): Promise<Server> {
       if (response.headersSent) response.destroy()
       else response.writeHead(500).end(error instanceof Error ? error.message : String(error))
     }
-  })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+  const servers = [Http.createServer(listener), Http.createServer(listener)] as const
+  const [main, other] = await Promise.all(
+    servers.map(
+      (server) =>
+        new Promise<string>((resolve, reject) => {
+          server.once('error', reject)
+          server.listen(0, '127.0.0.1', () =>
+            resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+          )
+        }),
+    ),
+  )
+  const origins = { main: main!, other: other! }
+  const origin = origins.main
   return {
     close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.closeAllConnections()
-        server.close((error) => (error ? reject(error) : resolve()))
-      }),
+      Promise.all(
+        servers.map(
+          (server) =>
+            new Promise<void>((resolve, reject) => {
+              server.closeAllConnections()
+              server.close((error) => (error ? reject(error) : resolve()))
+            }),
+        ),
+      ).then(() => undefined),
     origin,
+    other: (path) => `${origins.other}${path}`,
     payee: payee.address,
     url: (path) => `${origin}${path}`,
   }

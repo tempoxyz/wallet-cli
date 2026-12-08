@@ -119,7 +119,12 @@ export default Cli.command({
       },
       {
         cta: {
-          commands: [{ command: `tx status ${transfer.hash}`, description: 'Show the transfer' }],
+          commands: [
+            {
+              command: Network.command(context.network, `tx status ${transfer.hash}`),
+              description: 'Show the transfer',
+            },
+          ],
         },
       },
     )

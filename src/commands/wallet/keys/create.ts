@@ -108,6 +108,7 @@ export default Cli.command({
       limits,
       name,
       ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
+      ...(c.options.scope?.length ? { scopes: c.options.scope } : {}),
     }
     await Keys.put(store, entry)
 

@@ -164,7 +164,7 @@ function parse(text: string) {
 /** Returns the services of the directory with a slug ID, each with its details. */
 function services(body: readonly unknown[]): Detail[] {
   const text = (value: unknown) =>
-    typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '') : ''
+    typeof value === 'string' ? Errors.sanitize(value).replace(/[\t\n]/g, '') : ''
   const nullable = (value: unknown) => text(value) || null
   const strings = (value: unknown) =>
     Array.isArray(value) ? value.filter((entry) => typeof entry === 'string').map(text) : []

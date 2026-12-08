@@ -98,6 +98,10 @@ export type AccessKey = {
  */
 export async function replace(context: Context.Context, options: replace.Options) {
   const { entry } = options
+  if (entry.kind === 'external')
+    throw Errors.usage(
+      `The access key "${entry.name}" signs elsewhere, so this machine cannot replace it. Create a new access key with --public-key where its private key lives, then revoke this one.`,
+    )
   const accounts = await context.accounts()
   const store = accounts.config.store as Parameters<typeof Keys.put>[0]
   const limits =
@@ -107,13 +111,19 @@ export async function replace(context: Context.Context, options: replace.Options
     )
 
   if (entry.kind === 'login') {
-    const result = await Login.run(context, { expiry: options.expiry, limits, name: entry.name })
+    const result = await Login.run(context, {
+      expiry: options.expiry,
+      limits,
+      name: entry.name,
+      scopes: entry.scopes,
+    })
     return { ...result.accessKey, previous: entry.address }
   }
 
   const { limits: parsed, request } = await Authorization.permissions(context.network, {
     expiry: options.expiry,
     limits,
+    scopes: entry.scopes,
   })
   const approved = await approve(context, {
     account: entry.account,
@@ -133,6 +143,7 @@ export async function replace(context: Context.Context, options: replace.Options
     kind: 'local',
     limits: parsed,
     ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
+    ...(entry.scopes ? { scopes: entry.scopes } : {}),
   }
   await Keys.put(store, next)
   return {

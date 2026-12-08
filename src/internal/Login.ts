@@ -12,7 +12,7 @@ import * as Config from './Config.ts'
 import * as Context from './Context.ts'
 import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
-import type * as Network from './Network.ts'
+import * as Network from './Network.ts'
 import * as Process from './Process.ts'
 import type * as TempoId from './TempoId.ts'
 
@@ -27,6 +27,8 @@ export type Pending = {
   error?: { code: Errors.Code; message: string } | undefined
   /** The login's result. Present only for `approved`. */
   result?: Result | undefined
+  /** The process that waits for the approval, which `logout` ends. */
+  pid?: number | undefined
   /** The login's state. */
   status: 'approved' | 'failed' | 'pending' | 'starting'
   /** The code that the user confirms. */
@@ -82,11 +84,38 @@ export function removePending(file: string) {
 }
 
 /**
+ * Cancels the pending login of `network`: ends the process that waits for its approval, so it
+ * saves no session, and removes its file.
+ */
+export function cancelPending(
+  network: Pick<Network.Network, 'name'>,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const file = pendingPath(network, env)
+  const pid = readPending(file)?.pid
+  if (pid && pid !== process.pid)
+    try {
+      process.kill(pid, 'SIGTERM')
+    } catch {}
+  removePending(file)
+}
+
+/**
  * Runs the device grant, waits for the approval, and saves the session and its login key as
  * `name`.
  */
 export async function run(context: Context.Context, options: run.Options): Promise<Result> {
   const accounts = await context.accounts()
+  const store = accounts.config.store as never
+  const taken = (await Keys.list(store)).find(
+    (entry) => entry.name === options.name && entry.kind !== 'login',
+  )
+  // A login key takes the place of an access key of the same name, which would lose its private key.
+  if (taken)
+    throw Errors.usage(
+      `An access key named "${options.name}" exists. Log in with another --name, or revoke it first.`,
+      { cta: [{ command: `tempo wallet keys revoke ${options.name}`, description: 'Revoke it' }] },
+    )
   const { limits, request } = await Authorization.permissions(context.network, options)
 
   const session = await accounts.device
@@ -106,6 +135,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
     kind: 'login',
     limits,
     name: options.name,
+    ...(options.scopes?.length ? { scopes: options.scopes } : {}),
   }
   await Keys.put(accounts.config.store as never, entry)
 
@@ -180,7 +210,11 @@ export declare namespace start {
  */
 export async function wait(
   file: string,
-  options: { attempts?: number | undefined; interval?: number | undefined } = {},
+  options: {
+    attempts?: number | undefined
+    interval?: number | undefined
+    network: Pick<Network.Network, 'name'>
+  },
 ) {
   const interval = options.interval ?? 1000
   const attempts = options.attempts ?? Number.POSITIVE_INFINITY
@@ -211,7 +245,12 @@ export async function wait(
     'E_POLL_TIMEOUT',
     'The login is still pending. Run `tempo wallet login status` again.',
     {
-      cta: [{ command: 'login status', description: 'Wait for the approval' }],
+      cta: [
+        {
+          command: Network.command(options.network, 'login status'),
+          description: 'Wait for the approval',
+        },
+      ],
     },
   )
 }

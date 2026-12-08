@@ -3,6 +3,9 @@
  * approved on the real device page.
  * @module
  */
+import * as Fs from 'node:fs'
+import * as Path from 'node:path'
+
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
 import * as Users from './Users.ts'
@@ -127,6 +130,37 @@ describe('logout', () => {
     expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'], revoked: [] })
     const after = await Cli.run(['wallet', 'whoami'], { home })
     expect(after.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+  })
+
+  test('cancels a pending login, so its approval signs nothing in', async () => {
+    const home = Env.home()
+    const pending = await Cli.run(['wallet', 'login', '--no-wait'], { home })
+    const file = Path.join(home, 'wallet', 'pending-login.local.json')
+    const { pid } = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    const alive = () => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    await Cli.run(['wallet', 'logout'], { home })
+
+    await expect.poll(alive).toBe(false)
+    expect(Fs.existsSync(file)).toBe(false)
+
+    const { approve } = await import('../stack/Device.ts')
+    await approve({
+      dir: Users.evidence('logout-pending'),
+      user: Users.create(),
+      verificationUri: pending.json.verificationUriComplete,
+    })
+    const status = await Cli.run(['wallet', 'login', 'status'], { home })
+    const whoami = await Cli.run(['wallet', 'whoami'], { home })
+
+    expect(status.json).toMatchObject({ code: 'E_NOT_FOUND' })
+    expect(whoami.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
   })
 
   test('reports no session when signed out', async () => {

@@ -198,7 +198,14 @@ export async function send(context: Context.Context, planned: Awaited<ReturnType
         throw Errors.from(
           'E_PAYMENT_OUTCOME_UNKNOWN',
           `The node took transaction ${hash}, but it did not confirm. Run \`tempo wallet tx status ${hash}\` before you retry.`,
-          { cta: [{ command: `tx status ${hash}`, description: 'Show the transaction' }] },
+          {
+            cta: [
+              {
+                command: Network.command(context.network, `tx status ${hash}`),
+                description: 'Show the transaction',
+              },
+            ],
+          },
         )
       throw await Transfer.normalize(error)
     })

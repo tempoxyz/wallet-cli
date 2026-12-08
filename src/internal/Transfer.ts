@@ -356,7 +356,14 @@ export async function send(context: Context.Context, options: send.Options): Pro
       throw Errors.from(
         'E_PAYMENT_OUTCOME_UNKNOWN',
         `The node took transaction ${hash}, but it did not confirm. Run \`tempo wallet tx status ${hash}\` before you retry.`,
-        { cta: [{ command: `tx status ${hash}`, description: 'Show the transaction' }] },
+        {
+          cta: [
+            {
+              command: Network.command(context.network, `tx status ${hash}`),
+              description: 'Show the transaction',
+            },
+          ],
+        },
       )
     if (record && !refused)
       throw Errors.from(
@@ -459,7 +466,14 @@ async function claim(
       ? `The transfer of the idempotency key "${options.key}" is transaction ${recorded.hash}, but its outcome is not recorded. Run \`tempo wallet tx status ${recorded.hash}\`.`
       : `The transfer of the idempotency key "${options.key}" may have been sent: another run is sending it, or stopped first. Check the balance before you retry with a new key.`,
     recorded.hash
-      ? { cta: [{ command: `tx status ${recorded.hash}`, description: 'Show the transaction' }] }
+      ? {
+          cta: [
+            {
+              command: Network.command(context.network, `tx status ${recorded.hash}`),
+              description: 'Show the transaction',
+            },
+          ],
+        }
       : {},
   )
 }
