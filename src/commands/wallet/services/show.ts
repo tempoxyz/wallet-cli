@@ -27,19 +27,31 @@ export default Cli.command({
     })
     const service = Services.find(services, c.args.id)
     const endpoint = service.endpoints[0]
+    // The directory names the URL, so the suggestion quotes it for a shell, and needs http(s).
+    const url = (() => {
+      if (!endpoint || !service.serviceUrl) return undefined
+      try {
+        const parsed = new URL(`${service.serviceUrl.replace(/\/$/, '')}${endpoint.path}`)
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+        return /^[\w.:/?=%~-]+$/.test(parsed.href)
+          ? parsed.href
+          : `'${parsed.href.replaceAll("'", "'\\''")}'`
+      } catch {
+        return undefined
+      }
+    })()
     return c.ok(
       { ...service, fetchedAt },
       {
         cta: {
-          commands:
-            endpoint && service.serviceUrl
-              ? [
-                  {
-                    command: `tempo request --dry-run ${service.serviceUrl.replace(/\/$/, '')}${endpoint.path}`,
-                    description: 'Show the payment of the first endpoint',
-                  },
-                ]
-              : [],
+          commands: url
+            ? [
+                {
+                  command: `tempo request --dry-run ${url}`,
+                  description: 'Show the payment of the first endpoint',
+                },
+              ]
+            : [],
         },
       },
     )

@@ -124,6 +124,18 @@ describe('services', () => {
     ])
   })
 
+  test('show quotes a suggested URL that holds shell syntax', async () => {
+    const run = await Cli.run(['wallet', 'services', 'show', 'hostile'], {
+      env: { TEMPO_SERVICES_URL: server.url('/directory/hostile') },
+      home: Env.home(),
+    })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json.cta.commands[0].command).toBe(
+      `tempo request --dry-run '${server.origin}/x;$(id)'`,
+    )
+  })
+
   test('show suggests close IDs for an unknown ID', async () => {
     const run = await Cli.run(['wallet', 'services', 'show', 'fortun'], {
       env: env(),

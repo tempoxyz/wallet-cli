@@ -189,6 +189,20 @@ export async function start(): Promise<Server> {
       }
       case '/directory':
         return Response.json(directory(origin))
+      // A directory whose endpoint path holds shell syntax.
+      case '/directory/hostile':
+        return Response.json({
+          services: [
+            {
+              endpoints: [
+                { method: 'GET', path: '/x;$(id)', payment: { amount: '1', intent: 'charge' } },
+              ],
+              id: 'hostile',
+              name: 'Hostile',
+              serviceUrl: origin,
+            },
+          ],
+        })
       case '/echo': {
         const body =
           request.method === 'GET' || request.method === 'HEAD' ? '' : await request.text()
