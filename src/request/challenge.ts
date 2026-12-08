@@ -6,11 +6,17 @@ import { isAddress } from "viem";
 import { Channel as TempoChannel } from "viem/tempo";
 
 import { originFromUrl } from "../payment/session-store.js";
-import { paymentError, usageError } from "../shared/errors.js";
-import { escrowContract } from "../shared/network.js";
+import { paymentError, usageError, walletError } from "../shared/errors.js";
+import { escrowContract, networkName, networks } from "../shared/network.js";
 import { escapeInvisible, getRecord, stringValue } from "../shared/utils.js";
 import { requestNetwork } from "./identity.js";
-import { isMachPaymentToken, type MachService, machNotAcceptedError, machService } from "./mach.js";
+import {
+  isExplicitNonMachPaymentToken,
+  isMachPaymentToken,
+  type MachService,
+  machNotAcceptedError,
+  machService,
+} from "./mach.js";
 import type { RequestOptions } from "./options.js";
 import { enforceMaxSpend } from "./spend.js";
 
@@ -84,20 +90,29 @@ export function preparePaymentChallenge(
   // a recurring subscription never wins over a payable one-time charge, and a refusal still names
   // the token.
   const listed = new Set(tempoUsdTokens(expectedChain).map((token) => token.toLowerCase()));
-  const charge =
-    charges.find(
-      (offer) =>
-        offer.intent === "charge" &&
-        (stringValue(offer.request.amount) === "0" ||
-          listed.has(stringValue(offer.request.currency).toLowerCase())),
-    ) ?? charges[0];
+  const listedCharge = charges.find(
+    (offer) =>
+      offer.intent === "charge" &&
+      (stringValue(offer.request.amount) === "0" ||
+        listed.has(stringValue(offer.request.currency).toLowerCase())),
+  );
+  const charge = listedCharge ?? charges[0];
   // In auto intent, `--mach` asks for a one-time charge, so a MACH session is used only when the
   // server offers no machine-enabled charge.
-  const session =
+  const sessions =
     options.paymentIntent === "session" ||
     (options.paymentIntent === "auto" && !(isMachPaymentToken(options.paymentToken) && charge))
-      ? sessionChallengeFromHeader(challenges.map(Challenge.serialize).join(", "))
-      : undefined;
+      ? challenges.filter(isV2SessionChallenge)
+      : [];
+  // Sessions lock deposits under the same USD token allowlist (plus canonical native v2 MACH when
+  // allowed): prefer an offer in an allowed token, yield to a listed charge under auto intent when
+  // no session token is allowed, and otherwise keep the first session so the refusal names its token.
+  const allowedSession = sessions.find((offer) =>
+    isAllowedSessionToken(offer, expectedChain, options, listed),
+  );
+  const session =
+    allowedSession ??
+    (options.paymentIntent === "session" || !listedCharge ? sessions[0] : undefined);
   const challenge = session ?? charge;
   if (!challenge || (options.paymentIntent === "session" && !session))
     throw paymentError("Server did not offer a compatible payment intent");
@@ -116,7 +131,9 @@ export function preparePaymentChallenge(
     (!Number.isFinite(Date.parse(challenge.expires)) || Date.parse(challenge.expires) <= Date.now())
   )
     throw paymentError("Payment challenge is expired or has an invalid expiry");
-  enforceMaxSpend(challenge, options);
+  const rawAmount = (challenge.request as Record<string, unknown>).amount;
+  if (typeof rawAmount !== "string" || !/^\d+$/.test(rawAmount))
+    throw paymentError("Payment challenge is missing a valid amount");
   validatePaymentAddresses(challenge);
   const deployment = machineTokenDeployments[expectedChain as keyof typeof machineTokenDeployments];
   if (
@@ -141,6 +158,7 @@ export function preparePaymentChallenge(
       throw paymentError("MACH settlement does not support split charge offers");
   }
   if (challenge.intent === "session") sessionDetails(challenge, requestUrl, options);
+  enforceMaxSpend(challenge, options);
   const headers = new Headers(selected.headers);
   headers.set("www-authenticate", Challenge.serialize(challenge));
   return { challenge, response: new Response(null, { status: selected.status, headers }) };
@@ -182,6 +200,15 @@ export function sessionDetails(
         `Unsupported Tempo session escrow: expected ${expectedEscrow}, received ${escapeInvisible(address)}`,
       );
   }
+  if (!isAllowedSessionToken(challenge, resolvedChainId, options)) {
+    const network =
+      networks.find((candidate) => candidate.chainId === resolvedChainId)?.name ??
+      networkName(resolvedChainId);
+    throw walletError({
+      code: "E_LIMIT_EXCEEDED",
+      message: `--max-spend cannot cap a payment in ${escapeInvisible(token)} on ${network}: it is not a USD token the CLI lists, so it was not paid`,
+    });
+  }
 
   return {
     amount,
@@ -213,18 +240,37 @@ export function isMachSession(challenge: Challenge.Challenge) {
   );
 }
 
+function isV2SessionChallenge(challenge: Challenge.Challenge) {
+  return (
+    challenge.method === "tempo" &&
+    challenge.intent === "session" &&
+    Constants.getMethodDetail(
+      challenge.request.methodDetails,
+      Constants.MethodDetailKeys.sessionProtocol,
+    ) === Constants.SessionProtocols.v2
+  );
+}
+
+function isAllowedSessionToken(
+  challenge: Challenge.Challenge,
+  chainId: number,
+  options: RequestOptions,
+  listed = new Set(tempoUsdTokens(chainId).map((token) => token.toLowerCase())),
+) {
+  const token = stringValue(challenge.request.currency).toLowerCase();
+  if (!token) return false;
+  if (listed.has(token)) return true;
+  if (isExplicitNonMachPaymentToken(options.paymentToken)) return false;
+  const deployment = machineTokenDeployments[chainId as keyof typeof machineTokenDeployments];
+  return (
+    deployment !== undefined && isMachSession(challenge) && token === deployment.token.toLowerCase()
+  );
+}
+
 export function sessionChallengeFromHeader(header: string | null) {
   if (!header) return undefined;
   try {
-    return Challenge.deserializeList(header).find(
-      (challenge) =>
-        challenge.method === "tempo" &&
-        challenge.intent === "session" &&
-        Constants.getMethodDetail(
-          challenge.request.methodDetails,
-          Constants.MethodDetailKeys.sessionProtocol,
-        ) === Constants.SessionProtocols.v2,
-    );
+    return Challenge.deserializeList(header).find(isV2SessionChallenge);
   } catch {
     return undefined;
   }

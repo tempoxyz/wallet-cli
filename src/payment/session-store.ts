@@ -27,6 +27,7 @@ export type PersistedSessionRecord = {
   descriptor_json?: string | undefined;
   escrow_contract: string;
   grace_ready_at: number;
+  invalidated_at?: number | undefined;
   last_used_at: number;
   network: string;
   origin: string;
@@ -60,6 +61,7 @@ export async function findReusableSessions(options: {
     (record) =>
       record.state === "active" &&
       record.close_requested_at === 0 &&
+      (record.invalidated_at ?? 0) === 0 &&
       record.chain_id === options.chainId &&
       normalizeAddress(record.escrow_contract) === escrow &&
       normalizeAddress(record.payee) === payee &&
@@ -75,7 +77,7 @@ export async function readSessionRecordsByOrigin(origin: string) {
                     escrow_contract, token, payee, payer, authorized_signer,
                     salt, channel_id, session_protocol, descriptor_json, deposit, cumulative_amount,
                     accepted_cumulative, challenge_echo, state, close_requested_at, grace_ready_at,
-                    created_at, last_used_at, server_spent
+                    invalidated_at, created_at, last_used_at, server_spent
              FROM channels
              WHERE origin = ${sqlString(origin)}
              ORDER BY last_used_at DESC`;
@@ -87,8 +89,8 @@ export async function upsertSessionRecord(record: PersistedSessionRecord) {
   await runSql(`INSERT INTO channels (
     channel_id, version, origin, request_url, chain_id, escrow_contract, token, payee, payer,
     authorized_signer, salt, session_protocol, descriptor_json, deposit, cumulative_amount,
-    accepted_cumulative, challenge_echo, state, close_requested_at, grace_ready_at, created_at,
-    last_used_at, server_spent
+    accepted_cumulative, challenge_echo, state, close_requested_at, grace_ready_at, invalidated_at,
+    created_at, last_used_at, server_spent
   ) VALUES (
     ${sqlString(record.channel_id)}, 1, ${sqlString(record.origin)}, ${sqlString(record.request_url)},
     ${record.chain_id}, ${sqlString(record.escrow_contract)}, ${sqlString(record.token)},
@@ -98,7 +100,8 @@ export async function upsertSessionRecord(record: PersistedSessionRecord) {
     ${sqlString(record.deposit.toString())}, ${sqlString(record.cumulative_amount.toString())},
     ${sqlString(record.accepted_cumulative.toString())}, ${sqlString(record.challenge_echo)},
     ${sqlString(record.state)}, ${record.close_requested_at}, ${record.grace_ready_at},
-    ${record.created_at}, ${record.last_used_at}, ${sqlString(record.server_spent.toString())}
+    ${record.invalidated_at ?? 0}, ${record.created_at}, ${record.last_used_at},
+    ${sqlString(record.server_spent.toString())}
   ) ON CONFLICT(channel_id) DO UPDATE SET
     origin = excluded.origin,
     request_url = excluded.request_url,
@@ -118,6 +121,7 @@ export async function upsertSessionRecord(record: PersistedSessionRecord) {
     state = excluded.state,
     close_requested_at = excluded.close_requested_at,
     grace_ready_at = excluded.grace_ready_at,
+    invalidated_at = MAX(channels.invalidated_at, excluded.invalidated_at),
     last_used_at = excluded.last_used_at,
     server_spent = ${maxDecimalSql("channels.server_spent", "excluded.server_spent")}`);
 }
@@ -174,6 +178,17 @@ export async function markSessionClosing(
     WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
 }
 
+/**
+ * Marks a stored session non-reusable after the server rejects a voucher for it while on-chain
+ * closure is not confirmed, keeping its record and descriptor available for closing and withdrawal.
+ */
+export async function markSessionInvalidated(channelId: string) {
+  await ensureChannelsTable();
+  await runSql(`UPDATE channels SET
+    invalidated_at = MAX(invalidated_at, ${nowSeconds()})
+    WHERE LOWER(channel_id) = LOWER(${sqlString(channelId)})`);
+}
+
 export async function deleteSessionRecord(channelId: string) {
   await ensureChannelsTable();
   // The channel may still hold a deposit, so the payer's next channel discovery on its escrow
@@ -214,6 +229,7 @@ export async function ensureChannelsTable() {
     state TEXT NOT NULL DEFAULT 'active',
     close_requested_at INTEGER NOT NULL DEFAULT 0,
     grace_ready_at INTEGER NOT NULL DEFAULT 0,
+    invalidated_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     last_used_at INTEGER NOT NULL,
     accepted_cumulative TEXT NOT NULL DEFAULT '0',
@@ -234,6 +250,7 @@ export async function ensureChannelsTable() {
   await addColumnIfMissing("server_spent TEXT NOT NULL DEFAULT '0'");
   await addColumnIfMissing("session_protocol TEXT NOT NULL DEFAULT 'v1'");
   await addColumnIfMissing("descriptor_json TEXT");
+  await addColumnIfMissing("invalidated_at INTEGER NOT NULL DEFAULT 0");
   await importLegacySessions();
 }
 
@@ -265,6 +282,7 @@ function decodeRecord(row: unknown): PersistedSessionRecord[] {
       descriptor_json: stringValue(item.descriptor_json) || undefined,
       escrow_contract: stringValue(item.escrow_contract).toLowerCase(),
       grace_ready_at: safeNumber(item.grace_ready_at),
+      invalidated_at: safeNumber(item.invalidated_at),
       last_used_at: safeNumber(item.last_used_at),
       network: networkName(chain),
       origin: stringValue(item.origin),
