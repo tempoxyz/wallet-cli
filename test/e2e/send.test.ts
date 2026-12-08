@@ -172,6 +172,21 @@ describe('send', () => {
     expect(other.json.message).toMatch(/different amount/)
   })
 
+  test('refuses an empty --idempotency-key, and sends nothing', async () => {
+    const before = await balance(home, 'alphaUSD')
+    const run = await Cli.run(
+      ['wallet', 'send', '0.3', 'alphaUSD', recipient, '--idempotency-key', '', '--yes'],
+      { home },
+    )
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message: 'The idempotency key must be 1 to 255 characters.',
+    })
+    expect(await balance(home, 'alphaUSD')).toBe(before)
+  })
+
   test('fails with E_USAGE without --yes and without a terminal', async () => {
     const run = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient], { home })
 

@@ -318,9 +318,11 @@ export async function send(context: Context.Context, options: send.Options): Pro
     token: options.token.address,
   }
 
-  const record = options.idempotencyKey
-    ? await claim(context, { account: base.from, key: options.idempotencyKey, request })
-    : undefined
+  // An empty key is a key too, which `claim` refuses, so no retry sends twice.
+  const record =
+    options.idempotencyKey !== undefined
+      ? await claim(context, { account: base.from, key: options.idempotencyKey, request })
+      : undefined
   if (record && 'result' in record) return record.result
 
   const signing = await client(context, signer)
