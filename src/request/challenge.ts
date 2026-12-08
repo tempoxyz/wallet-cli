@@ -160,8 +160,18 @@ function isUsableTrustedProof(
   ) {
     return false;
   }
+  const normalized =
+    details.chainId === undefined
+      ? {
+          ...challenge,
+          request: {
+            ...challenge.request,
+            methodDetails: { ...details, chainId: expectedChain },
+          },
+        }
+      : challenge;
   try {
-    const parsed = requirement(challenge);
+    const parsed = requirement(normalized);
     return (
       parsed.protocol === "mpp" && parsed.amount === 0n && parsed.network === caip2(expectedChain)
     );
