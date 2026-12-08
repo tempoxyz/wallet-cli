@@ -196,6 +196,17 @@ export async function start(): Promise<Server> {
             {
               endpoints: [
                 { method: 'GET', path: '/x;$(id)', payment: { amount: '1', intent: 'charge' } },
+                // Decimals that no token has, which read as none.
+                {
+                  method: 'GET',
+                  path: '/a',
+                  payment: { amount: '1', decimals: -1, intent: 'charge' },
+                },
+                {
+                  method: 'GET',
+                  path: '/b',
+                  payment: { amount: '1', decimals: 1e6, intent: 'charge' },
+                },
               ],
               id: 'hostile',
               name: 'Hostile',

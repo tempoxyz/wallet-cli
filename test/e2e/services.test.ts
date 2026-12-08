@@ -124,7 +124,7 @@ describe('services', () => {
     ])
   })
 
-  test('show quotes a suggested URL that holds shell syntax', async () => {
+  test('show quotes a suggested URL that holds shell syntax, and reads impossible decimals as none', async () => {
     const run = await Cli.run(['wallet', 'services', 'show', 'hostile'], {
       env: { TEMPO_SERVICES_URL: server.url('/directory/hostile') },
       home: Env.home(),
@@ -134,6 +134,11 @@ describe('services', () => {
     expect(run.json.cta.commands[0].command).toBe(
       `tempo request --dry-run '${server.origin}/x;$(id)'`,
     )
+    expect(
+      run.json.endpoints.map(
+        (endpoint: { payment: { decimals: number | null } }) => endpoint.payment.decimals,
+      ),
+    ).toEqual([null, null, null])
   })
 
   test('show suggests close IDs for an unknown ID', async () => {

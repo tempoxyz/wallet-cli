@@ -195,7 +195,11 @@ function services(body: readonly unknown[]): Detail[] {
           const payment = (endpoint.payment ?? {}) as Record<string, unknown>
           const rawAmount = text(payment.amount)
           const decimals =
-            typeof payment.decimals === 'number' && Number.isInteger(payment.decimals)
+            // A token has at most 36 decimals, so a larger or negative value reads as none.
+            typeof payment.decimals === 'number' &&
+            Number.isInteger(payment.decimals) &&
+            payment.decimals >= 0 &&
+            payment.decimals <= 36
               ? payment.decimals
               : null
           return {
