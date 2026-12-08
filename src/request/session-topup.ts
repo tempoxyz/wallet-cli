@@ -30,6 +30,8 @@ export async function tryTopUpAndRetry(options: {
   credential: string;
   details: SessionDetails;
   identity: PaymentIdentity;
+  onRetryResponse?: (response: Response) => Promise<void>;
+  onTopUpResponse?: (response: Response) => Promise<void>;
   options: RequestOptions;
   payment: ReturnType<typeof Mppx.create>;
   paymentRequiredResponse: Response;
@@ -80,7 +82,10 @@ export async function tryTopUpAndRetry(options: {
     options.options,
     topUpCredential,
   );
-  if (topUpResponse.status >= 400) return topUpResponse;
+  if (topUpResponse.status >= 400) {
+    await options.onTopUpResponse?.(topUpResponse);
+    return topUpResponse;
+  }
 
   try {
     await upsertSessionRecord({
@@ -104,6 +109,7 @@ export async function tryTopUpAndRetry(options: {
     options.options,
     options.credential,
   );
+  await options.onRetryResponse?.(retried);
   try {
     await persistSessionReceipt(retried, options.record.channel_id, options.signedCumulative);
   } catch {
