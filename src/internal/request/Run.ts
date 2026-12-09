@@ -21,6 +21,14 @@ import * as Offers from './Offers.ts'
 import * as Output from './Output.ts'
 import * as Pay from './Pay.ts'
 
+/** Whether `init` carries a payment credential, in either header that mppx sends it in. */
+function paid(init: RequestInit | undefined) {
+  const headers = new Headers(init?.headers)
+  return (
+    /^payment /i.test(headers.get('authorization') ?? '') || headers.has('payment-authorization')
+  )
+}
+
 /** Runs the request of `url` with `options`. */
 export async function execute(options: execute.Options) {
   const { flags } = options
@@ -45,8 +53,7 @@ export async function execute(options: execute.Options) {
           }).catch((error: unknown) => {
             // The server can settle a credential that it received, although no response came, so
             // no failure of a paid request is safe to retry.
-            if (!/^payment /i.test(new Headers(init?.headers).get('authorization') ?? ''))
-              throw error
+            if (!paid(init)) throw error
             throw Errors.from(
               'E_PAYMENT_OUTCOME_UNKNOWN',
               `The paid request failed after the CLI sent the payment: ${(error as Error).message} The service can still settle it, so check with ${new URL(input.toString()).origin} before a retry.`,
@@ -55,11 +62,12 @@ export async function execute(options: execute.Options) {
         ).response
       return globalThis.fetch(input, { ...init, redirect: 'manual' })
     })()
-    if (
-      response.status !== 402 &&
-      /^payment /i.test(new Headers(init?.headers).get('authorization') ?? '')
-    )
-      paidResponse ??= response
+    // mppx reads an event stream by its content type, so a later stream response replaces an
+    // earlier paid response that the SDK did not stream.
+    if (response.status !== 402 && paid(init)) {
+      const stream = /^text\/event-stream/i.test(response.headers.get('content-type') ?? '')
+      if (stream || !paidResponse) paidResponse = response
+    }
     return selected ? Offers.only(response, selected) : response
   }
   const context = Context.from(options.command, { mpp: { fetch } })
@@ -609,11 +617,13 @@ export async function execute(options: execute.Options) {
         })
         const lines = flags.sseJson ? Output.dataJson(events) : passthrough(events)
         const response = paidResponse
-        if (response && flags.dumpHeader)
-          await Output.write(
-            { file: flags.dumpHeader, stdout: process.stdout },
-            Output.headerText(response),
+        // The service holds a signed voucher here, so a failed write leaves the payment unknown.
+        if (response && flags.dumpHeader) {
+          const file = flags.dumpHeader
+          await unknownOnFailure(() =>
+            Output.write({ file, stdout: process.stdout }, Output.headerText(response)),
           )
+        }
         await unknownOnFailure(() =>
           Output.stream(
             target,
@@ -621,24 +631,30 @@ export async function execute(options: execute.Options) {
             response && flags.include ? Output.headerText(response) : '',
           ),
         )
-        if (response && flags.writeMeta)
-          await Output.meta(flags.writeMeta, {
-            elapsedMs: Date.now() - started,
-            payment: {
-              amount: Tokens.format(manager.cumulative),
-              chainId: network.chainId,
-              channelId: manager.channelId ?? null,
-              intent: 'session',
-              network: network.name,
-              payer: payer.account,
-              session,
-              token: Offers.token(offer),
-            },
-            response,
-            signer:
-              payer.source !== 'key' ? { address: payer.account, source: payer.source } : undefined,
-            url: plan.url,
-          })
+        if (response && flags.writeMeta) {
+          const file = flags.writeMeta
+          await unknownOnFailure(() =>
+            Output.meta(file, {
+              elapsedMs: Date.now() - started,
+              payment: {
+                amount: Tokens.format(manager.cumulative),
+                chainId: network.chainId,
+                channelId: manager.channelId ?? null,
+                intent: 'session',
+                network: network.name,
+                payer: payer.account,
+                session,
+                token: Offers.token(offer),
+              },
+              response,
+              signer:
+                payer.source !== 'key'
+                  ? { address: payer.account, source: payer.source }
+                  : undefined,
+              url: plan.url,
+            }),
+          )
+        }
         log(
           `Paid ${Tokens.format(manager.cumulative)} in total on session ${manager.channelId ?? ''}`,
         )
