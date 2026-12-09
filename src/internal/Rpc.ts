@@ -48,8 +48,11 @@ export async function probe(url: string, options: { timeout?: number | undefined
 
 /** The chain's state of an access key. */
 export type AccessKeyState = {
-  /** Whether the chain registered the access key. An access key registers with its first transaction. */
-  published: boolean
+  /**
+   * Whether the chain registered the access key. An access key registers with its first
+   * transaction. `undefined` when the read failed.
+   */
+  published: boolean | undefined
   /** Whether the user revoked the access key. */
   revoked: boolean
   /** The amount left of each limited token, in base units. Absent where the read failed. */
@@ -82,7 +85,7 @@ export async function accessKey(
   ])
   const zero = '0x0000000000000000000000000000000000000000'
   return {
-    published: Boolean(metadata && metadata.address.toLowerCase() !== zero),
+    published: metadata ? metadata.address.toLowerCase() !== zero : undefined,
     remaining: options.tokens.map((token, index) => ({ amount: remaining[index], token })),
     revoked: metadata?.isRevoked ?? false,
   }

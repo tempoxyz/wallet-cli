@@ -29,7 +29,10 @@ export default Cli.command({
         expiresAt: z.string().nullable(),
         limits: z.array(Output.limit.extend({ remaining: z.string().nullable() })),
         name: z.string(),
-        published: z.boolean().describe('Whether the chain registered the access key'),
+        published: z
+          .boolean()
+          .nullable()
+          .describe('Whether the chain registered the access key. Null when the read failed'),
       })
       .nullable()
       .describe('The access key that signs'),
@@ -104,15 +107,16 @@ export default Cli.command({
                 return {
                   ...limit,
                   // Before its first transaction, the chain holds no limit, so the whole limit is left.
-                  remaining: state?.published
-                    ? amount === undefined
-                      ? null
-                      : Tokens.format(amount)
-                    : limit.limit,
+                  remaining:
+                    state?.published === false
+                      ? limit.limit
+                      : amount === undefined
+                        ? null
+                        : Tokens.format(amount),
                 }
               }),
               name: entry.name,
-              published: state?.published ?? false,
+              published: state ? (state.published ?? null) : null,
             }
           : null,
       keys: entries.length,

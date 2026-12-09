@@ -25,7 +25,10 @@ export default Cli.command({
         kind: z.enum(['external', 'local', 'login']).describe("login for the session's access key"),
         limits: z.array(Output.limit.extend({ remaining: z.string().nullable() })),
         name: z.string(),
-        published: z.boolean().describe('Whether the chain registered the access key'),
+        published: z
+          .boolean()
+          .nullable()
+          .describe('Whether the chain registered the access key. Null when the read failed'),
         revoked: z.boolean(),
         tempoId: z
           .object({
@@ -94,15 +97,16 @@ export default Cli.command({
             const amount = state?.remaining[position]?.amount
             return {
               ...limit,
-              remaining: state?.published
-                ? amount === undefined
-                  ? null
-                  : Tokens.format(amount)
-                : limit.limit,
+              remaining:
+                state?.published === false
+                  ? limit.limit
+                  : amount === undefined
+                    ? null
+                    : Tokens.format(amount),
             }
           }),
           name: entry.name,
-          published: state?.published ?? false,
+          published: state ? (state.published ?? null) : null,
           revoked: state?.revoked ?? false,
           tempoId: connection
             ? {

@@ -100,6 +100,20 @@ describe('keys list', () => {
     })
   })
 
+  test('reports the amount left as unknown when the chain read fails', async () => {
+    const run = await Cli.run(['wallet', 'keys', 'list'], {
+      env: { TEMPO_RPC_URL: 'http://127.0.0.1:9/1' },
+      home,
+    })
+    const claude = run.json.keys.find((key: { name: string }) => key.name === 'claude')
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(claude).toMatchObject({
+      limits: [{ limit: '5', remaining: null, symbol: 'pathUSD' }],
+      published: null,
+    })
+  })
+
   test("shows each access key by the name on Tempo ID's connections page", async () => {
     const run = await Cli.run(['wallet', 'keys', 'list'], { home })
 
