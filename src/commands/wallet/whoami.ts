@@ -121,7 +121,8 @@ export default Cli.command({
           : null,
       keys: entries.length,
       network: context.network.name,
-      ready: Boolean(signer) && !expired && !state?.revoked && balances !== undefined,
+      // A failed chain read leaves the revoked state unknown, so the access key is not ready.
+      ready: Boolean(signer) && !expired && state?.revoked === false && balances !== undefined,
       remotePayer: payer
         ? {
             address: payer.address,
