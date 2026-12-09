@@ -55,7 +55,7 @@ TEMPO_ACCESS_KEY=claude tempo wallet send 1 USDC.e 0x…
 | Revoke every access key    | `tempo wallet logout --revoke`                      |
 | Agent access key elsewhere | `tempo wallet keys create ci --public-key 0x04…`    |
 
-Each change approves a new access key on the device page. Tempo ID revokes one access key on its connections page.
+Each change approves a new access key on the device page. Tempo ID's connections page shows each access key by its name, and revokes one access key there.
 
 ## Common Commands
 
@@ -79,6 +79,8 @@ Preview a send or swap with `--dry-run`. A command that moves funds, revokes, or
 
 The default cap is 10 units of the payment token. Set `--max-spend`, `TEMPO_MAX_SPEND`, or `config set max-spend`. Pay with MACH through `--mach`. `--private-key` pays without a login, for CI.
 
+If a server offers only an x402 or MPP `evm` charge, the remote payer pays it in USDC on Base. Each Tempo Account has one remote payer, which `whoami` shows. With `--funding auto`, or `config set funding auto`, the CLI first bridges the shortfall from the Tempo Account through Relay or Stargate. Log in with `--scope bridge` for that. `tempo wallet funding list` and `funding recover <id>` check a bridge that did not finish.
+
 ## Agents
 
 `tempo wallet --mcp` serves the commands as MCP tools, and `tempo wallet mcp add` registers the server with an agent. Every command has an output schema, and `--format json` returns it. Commands that need a person, such as `login`, stay out of MCP.
@@ -100,4 +102,4 @@ pnpm binary           # builds tempo-wallet-<os>-<arch> and tempo-request-<os>-<
 
 ## Security
 
-Report vulnerabilities to `security@tempo.xyz`, not in public issues. `~/.tempo/id/` holds the session and the access keys. Do not commit it.
+Report vulnerabilities to `security@tempo.xyz`, not in public issues. `~/.tempo/id/` holds the session, the access keys, and the remote payers' backup. Do not commit it.

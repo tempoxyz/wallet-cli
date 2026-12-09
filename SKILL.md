@@ -45,7 +45,8 @@ tempo request --sse-json https://api.example.com/stream
 ```
 
 - `tempo request` pays a Tempo charge or session within `--max-spend` (default `10`, in token units). It refuses an offer above the cap with `E_LIMIT_EXCEEDED`, and names the flag that allows it.
-- It pays only in listed USD stablecoins and MACH. It refuses x402 and MPP `evm` offers.
+- It pays in listed USD stablecoins and MACH on Tempo. Without a Tempo offer, it pays an x402 or MPP `evm` charge in USDC on Base with the remote payer. `--payment-network base` selects that offer.
+- The remote payer pays only from USDC that it holds. `--funding auto` first bridges the shortfall from the Tempo Account, which needs an access key with `--scope bridge`.
 - A subscription needs a browser. Send the user to the service's page.
 - With `-L`, a redirect to another origin keeps no custom header and no body. A 402 behind such a redirect needs `--allow-cross-origin-payment`.
 - On `E_PAYMENT_OUTCOME_UNKNOWN`, do not retry. The payment may have completed. Check with the service first.
@@ -66,6 +67,7 @@ tempo request --sse-json https://api.example.com/stream
 | Swap stablecoins, or buy MACH               | `tempo wallet swap 5 USDC.e pathUSD`                             |
 | List the payments of the account            | `tempo wallet activity`                                          |
 | List and close payment sessions             | `tempo wallet sessions list`, `tempo wallet sessions close <id>` |
+| Check a cross-chain funding operation       | `tempo wallet funding list`, `tempo wallet funding recover <id>` |
 | Check the setup                             | `tempo wallet doctor`                                            |
 
 Commands that move funds or close sessions ask for confirmation in a terminal. An agent passes `--yes` only after the user agrees. `--dry-run` previews `send` and `swap`.
