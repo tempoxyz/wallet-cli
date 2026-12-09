@@ -142,14 +142,14 @@ describe('request --funding auto', () => {
       'attempts',
       `${Crypto.createHash('sha256').update(id).digest('hex')}.json`,
     )
-    const earlier = (amount: string) =>
+    const earlier = (amount: string, fingerprint = 'f') =>
       Fs.writeFileSync(
         attempt,
         JSON.stringify({
           attemptId: id,
           createdAt: Math.floor(Date.now() / 1000),
           destination: { chainId: Evm.chainId, name: 'base' },
-          fingerprint: 'f',
+          fingerprint,
           payer: keys.json.remotePayer,
           requirement: { amount, asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
           source: '0x0000000000000000000000000000000000000002',
@@ -172,10 +172,19 @@ describe('request --funding auto', () => {
     // The 0.01 USDC that the earlier payment needs leaves enough for this one.
     earlier('10000')
     const paid = await pay()
+    // The bridge of this same request funds it, as on a rerun after a timeout.
+    earlier(
+      '1000000',
+      Crypto.createHash('sha256')
+        .update(JSON.stringify(['GET', server.url('/x402'), '[]']))
+        .digest('hex'),
+    )
+    const rerun = await pay()
     Fs.rmSync(attempt)
 
     expect(failure(refused)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
     expect(paid.exitCode, paid.stderr).toBe(0)
+    expect(rerun.exitCode, rerun.stderr).toBe(0)
   })
 
   test('pays from the USDC that the remote payer holds, with no bridge, once earlier bridges settle', async () => {

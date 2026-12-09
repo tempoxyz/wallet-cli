@@ -454,6 +454,12 @@ export async function execute(options: execute.Options) {
           ],
         },
       )
+    // The request that the payment pays for. Its fingerprint keys the attempt of its bridge.
+    const request = {
+      body: typeof init.body === 'string' ? init.body : JSON.stringify(flags.form ?? null),
+      method: init.method ?? 'GET',
+      url: plan.url,
+    }
     // An earlier bridge that can still deliver counts on part of the USDC that the payer holds.
     if (held >= offer.amount)
       await (
@@ -462,6 +468,7 @@ export async function execute(options: execute.Options) {
         chainId: destination.chainId,
         network,
         payer: found.address,
+        request,
         spend: { amount: offer.amount, held },
       })
     const funding =
@@ -500,12 +507,7 @@ export async function execute(options: execute.Options) {
               log,
               network,
               payer: found.address,
-              request: {
-                body:
-                  typeof init.body === 'string' ? init.body : JSON.stringify(flags.form ?? null),
-                method: init.method ?? 'GET',
-                url: plan.url,
-              },
+              request,
               signal: init.signal ?? undefined,
               slippage: Bridge.slippage(flags.maxSlippageBps),
               source: tempo.source,

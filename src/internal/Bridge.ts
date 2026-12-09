@@ -485,11 +485,14 @@ async function sources(
  */
 export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Options) {
   const { network, spend } = options
+  const fingerprint = options.request ? Funding.fingerprint(options.request) : undefined
   let claimed = 0n
   let pending: string | undefined
   for (const earlier of Funding.list(env)) {
     if (
       earlier.attemptId === options.except ||
+      // The bridge of the same request funds this payment, as a rerun after a timeout finds it.
+      earlier.fingerprint === fingerprint ||
       earlier.destination.chainId !== options.chainId ||
       earlier.payer.toLowerCase() !== options.payer.toLowerCase()
     )
@@ -521,6 +524,8 @@ export declare namespace reconcile {
     network: Network.Network
     /** The remote payer, which the bridges deliver to. */
     payer: `0x${string}`
+    /** The request that the payment pays for. A bridge of the same request is the payment's own. */
+    request?: { body: string; method: string; url: string } | undefined
     /**
      * A payment that needs no bridge: its amount and the payer's USDC, in base units. Without it,
      * every bridge that can still deliver refuses.
