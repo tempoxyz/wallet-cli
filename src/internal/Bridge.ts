@@ -126,7 +126,13 @@ export async function fund(client: Client, options: fund.Options): Promise<fund.
         `Bridging ${Tokens.format(needed)} USDC to ${destination.name} needs more than the account holds of a token that bridges (${balances.map((entry) => `${Tokens.format(entry.balance)} of ${entry.asset}`).join(', ') || 'none'}). Run \`tempo wallet fund\`, then try again.`,
         { cta: [{ command: 'fund', description: 'Add funds' }] },
       )
-    if (!resumed) await reconcile(env, { attempt, network })
+    if (!resumed)
+      await reconcile(env, {
+        chainId: attempt.destination.chainId,
+        except: attempt.attemptId,
+        network,
+        payer: attempt.payer as `0x${string}`,
+      })
 
     const deadline = options.deadline ? options.deadline - Date.now() : undefined
     if (deadline !== undefined && deadline < 1_000)
@@ -145,6 +151,7 @@ export async function fund(client: Client, options: fund.Options): Promise<fund.
           maxSlippageBps: options.slippage,
           minimum: options.amount,
           operationId: attempt.attemptId,
+          ...(options.signal ? { signal: options.signal } : {}),
           target: options.amount,
         })
         return { attemptId: attempt.attemptId, settled }
@@ -185,6 +192,8 @@ export declare namespace fund {
     request: { body: string; method: string; url: string }
     /** The slippage bound, in basis points, from {@link slippage}. */
     slippage: number
+    /** Ends the wait for the bridge, as the request's --timeout does. Funds can still move. */
+    signal?: AbortSignal | undefined
     /** The Tempo Account, which the bridge spends from. */
     source: `0x${string}`
   }
@@ -473,16 +482,19 @@ async function sources(
  * refunded operation, and an abandoned attempt without one, is forgotten. One still in flight
  * stops the payment.
  */
-async function reconcile(
-  env: NodeJS.ProcessEnv,
-  options: { attempt: Funding.Attempt; network: Network.Network },
-) {
-  const { attempt, network } = options
+/**
+ * Settles the saved bridges to `options.payer` on `options.chainId`, except attempt `options.except`.
+ * A bridge that can still deliver keeps a share of the payer's USDC for its own payment.
+ *
+ * @throws {Errors.CliError} With `E_PAYMENT_OUTCOME_UNKNOWN`, while an earlier bridge can deliver.
+ */
+export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Options) {
+  const { network } = options
   for (const earlier of Funding.list(env)) {
     if (
-      earlier.attemptId === attempt.attemptId ||
-      earlier.destination.chainId !== attempt.destination.chainId ||
-      earlier.payer.toLowerCase() !== attempt.payer.toLowerCase()
+      earlier.attemptId === options.except ||
+      earlier.destination.chainId !== options.chainId ||
+      earlier.payer.toLowerCase() !== options.payer.toLowerCase()
     )
       continue
     const found = await operation(env, { id: earlier.attemptId })
@@ -496,6 +508,18 @@ async function reconcile(
       continue
     }
     throw inFlight(earlier.attemptId)
+  }
+}
+
+export declare namespace reconcile {
+  type Options = {
+    /** The destination chain of the bridges. */
+    chainId: number
+    /** The attempt to skip, which is the caller's own. */
+    except?: string | undefined
+    network: Network.Network
+    /** The remote payer, which the bridges deliver to. */
+    payer: `0x${string}`
   }
 }
 

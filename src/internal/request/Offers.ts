@@ -61,18 +61,27 @@ export async function only(response: Response, offer: Offer): Promise<Response> 
   const headers = new Headers(response.headers)
   headers.delete('www-authenticate')
   for (const challenge of challenges)
-    if (
-      challenge.method === 'tempo' &&
-      challenge.intent === offer.intent &&
-      token(challenge as Offer) === token(offer) &&
-      challenge.request.recipient === offer.request.recipient
-    )
+    if (challenge.method === 'tempo' && same(challenge as Offer, offer))
       headers.append('www-authenticate', Challenge.serialize(challenge))
   return new Response(response.body, {
     headers,
     status: response.status,
     statusText: response.statusText,
   })
+}
+
+/**
+ * Returns whether `challenge` asks for the payment of `offer`: the same intent, chain, realm, token,
+ * and recipient. A token can have one address on every Tempo chain, so the chain must match too.
+ */
+export function same(challenge: Offer, offer: Offer) {
+  return (
+    challenge.intent === offer.intent &&
+    chainId(challenge) === chainId(offer) &&
+    challenge.realm === offer.realm &&
+    token(challenge) === token(offer) &&
+    challenge.request.recipient === offer.request.recipient
+  )
 }
 
 /** Returns the base-unit amount of `offer`. */

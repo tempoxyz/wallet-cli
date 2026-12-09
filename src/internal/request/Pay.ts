@@ -123,12 +123,7 @@ export async function charge(
     maxAmount: options.maxSpend,
     // The CLI selected the offer, so the payer pays only that one.
     orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) =>
-      candidates.filter(
-        ({ challenge }) =>
-          challenge.intent === 'charge' &&
-          Offers.token(challenge) === Offers.token(options.offer) &&
-          challenge.request.recipient === options.offer.request.recipient,
-      ),
+      candidates.filter(({ challenge }) => Offers.same(challenge, options.offer)),
     ...(payer.fixed ? { session: payer.fixed } : {}),
   } as never)
   return mpp.fetch(options.url, options.init).catch((error: unknown) => {
@@ -231,7 +226,6 @@ export function refusal(error: unknown): unknown {
       'E_INSUFFICIENT_FUNDS',
       `The balance is too low for the payment. Add funds, then try again.`,
       {
-        cause: error,
         cta: [{ command: 'tempo wallet fund', description: 'Add funds' }],
       },
     )

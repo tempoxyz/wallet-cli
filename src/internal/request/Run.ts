@@ -40,6 +40,15 @@ export async function execute(options: execute.Options) {
             follow: Boolean(flags.location),
             init: init ?? {},
             sameOriginOnly: true,
+          }).catch((error: unknown) => {
+            // The server can settle a credential that it received, although no response came, so
+            // no failure of a paid request is safe to retry.
+            if (!/^payment /i.test(new Headers(init?.headers).get('authorization') ?? ''))
+              throw error
+            throw Errors.from(
+              'E_PAYMENT_OUTCOME_UNKNOWN',
+              `The paid request failed after the CLI sent the payment: ${(error as Error).message} The service can still settle it, so check with ${new URL(input.toString()).origin} before a retry.`,
+            )
           })
         ).response
       return globalThis.fetch(input, { ...init, redirect: 'manual' })
@@ -62,8 +71,10 @@ export async function execute(options: execute.Options) {
 
   const sent = await Fetch.send(plan.url, { follow: Boolean(flags.location), init: plan.init })
   const first = sent.response
-  // The URL that answered, after any redirects of `-L`. A payment goes to it.
+  // The URL that answered, after any redirects of `-L`, and the request that reached it. A payment
+  // sends that request to that URL, never the headers or the body that a redirect dropped.
   const url = sent.url
+  const { redirect: _redirect, ...init } = sent.init
   if (flags.verbose) process.stderr.write(`< HTTP ${first.status}\n`)
 
   if (first.status !== 402) {
@@ -274,7 +285,7 @@ export async function execute(options: execute.Options) {
 
   if (offer.intent === 'charge') {
     const response = await Pay.charge(payer, {
-      init: plan.init,
+      init: init,
       maxSpend: cap.value,
       offer,
       url,
@@ -295,7 +306,17 @@ export async function execute(options: execute.Options) {
               : null,
         }
       : undefined
-    await deliver({ flags, paid: true, payer, payment, plan, response, started, target })
+    await deliver({
+      flags,
+      free: amount === 0n,
+      paid: true,
+      payer,
+      payment,
+      plan,
+      response,
+      started,
+      target,
+    })
     if (payment)
       log(`Paid ${payment.amount} (charge)${payment.txHash ? ` in ${payment.txHash}` : ''}`)
     return
@@ -315,6 +336,17 @@ export async function execute(options: execute.Options) {
    */
   async function payEvm(offer: Evm.Offer) {
     const { destination } = offer
+    // Stops the payment once --timeout expires, before the CLI signs or sends a credential.
+    const timedOut = (bridged: boolean) => {
+      if (init.signal?.aborted)
+        throw Errors.from(
+          'E_NETWORK',
+          bridged
+            ? 'The request timed out after the bridge delivered, so the CLI paid nothing. Send the same request again, and it pays from the bridged USDC.'
+            : 'The request timed out before the payment. Nothing moved.',
+          { retryable: true },
+        )
+    }
     const cap = Flags.maxSpend({ env, flag: flags.maxSpend, saved: Config.read({ env }).maxSpend })
     const key = flags.privateKey ?? env.TEMPO_PRIVATE_KEY
     const payer = async (create: boolean) => {
@@ -422,11 +454,17 @@ export async function execute(options: execute.Options) {
           ],
         },
       )
+    // An earlier bridge that can still deliver counts on part of the USDC that the payer holds.
+    if (held >= offer.amount)
+      await (
+        await import('../Bridge.ts')
+      ).reconcile(env, { chainId: destination.chainId, network, payer: found.address })
     const funding =
       held < offer.amount
         ? await (async () => {
             // A bridge costs fees, so the offer must be one that mppx signs before any funds move.
             await Evm.sign(found.account, { offer })
+            timedOut(false)
             const Bridge = await import('../Bridge.ts')
             const tempo = await (async () => {
               if (found.source === 'wallet') {
@@ -459,22 +497,23 @@ export async function execute(options: execute.Options) {
               payer: found.address,
               request: {
                 body:
-                  typeof plan.init.body === 'string'
-                    ? plan.init.body
-                    : JSON.stringify(flags.form ?? null),
-                method: plan.init.method ?? 'GET',
+                  typeof init.body === 'string' ? init.body : JSON.stringify(flags.form ?? null),
+                method: init.method ?? 'GET',
                 url: plan.url,
               },
+              signal: init.signal ?? undefined,
               slippage: Bridge.slippage(flags.maxSlippageBps),
               source: tempo.source,
             })
           })()
         : undefined
 
+    // The attempt keeps the bridged USDC for a rerun of the same request.
+    timedOut(funding !== undefined)
     log(`Paying ${usdc(offer.amount)} USDC on ${destination.name} at ${new URL(url).origin}`)
     // The server holds the signed payment, so the bridged USDC counts as spent.
-    const response = await Evm.pay(found.account, { fetch, init: plan.init, offer, url }).finally(
-      () => funding?.settled(),
+    const response = await Evm.pay(found.account, { fetch, init: init, offer, url }).finally(() =>
+      funding?.settled(),
     )
     const payment = response.ok
       ? {
@@ -548,7 +587,7 @@ export async function execute(options: execute.Options) {
 
     try {
       if (flags.sse || flags.sseJson) {
-        const events = await manager.sse(url, plan.init as never).catch((error: unknown) => {
+        const events = await manager.sse(url, init as never).catch((error: unknown) => {
           throw Pay.refusal(error)
         })
         const lines = flags.sseJson ? Output.dataJson(events) : passthrough(events)
@@ -559,7 +598,7 @@ export async function execute(options: execute.Options) {
         return
       }
 
-      const response = (await manager.fetch(url, plan.init).catch((error: unknown) => {
+      const response = (await manager.fetch(url, init).catch((error: unknown) => {
         throw Pay.refusal(error)
       })) as Response & { receipt?: Record<string, unknown> | null }
       const payment = response.ok
@@ -611,6 +650,8 @@ async function* passthrough(events: AsyncIterable<string>) {
  */
 async function deliver(options: {
   flags: Flags.Options
+  /** Whether the paid request carried only a zero-amount proof, which moves no funds. */
+  free?: boolean | undefined
   paid?: boolean | undefined
   payer?: Pay.Payer | undefined
   payment?: Record<string, unknown> | undefined
@@ -620,7 +661,8 @@ async function deliver(options: {
   target: Output.Target
 }) {
   const { flags, response, target } = options
-  // A 402 to the paid request is the server's refusal of the credential, before it settles anything.
+  // A 402 to the paid request refuses the credential. The server can still hold a signed payment and
+  // settle it, so only the refusal of a zero-amount proof is certain to have moved nothing.
   if (options.paid && response.status === 402) {
     const text = await response.text()
     const detail = (() => {
@@ -630,9 +672,11 @@ async function deliver(options: {
         return undefined
       }
     })()
+    const reason = detail ?? (text.slice(0, 200) || 'HTTP 402')
+    if (options.free) throw Errors.from('E_PAYMENT', `The server refused the payment: ${reason}`)
     throw Errors.from(
-      'E_PAYMENT',
-      `The server refused the payment: ${detail ?? (text.slice(0, 200) || 'HTTP 402')}`,
+      'E_PAYMENT_OUTCOME_UNKNOWN',
+      `The server refused the payment: ${reason} It received a signed payment, which it can still settle, so check with the service before a retry.`,
     )
   }
   const headers = flags.include || flags.head ? Output.headerText(response) : ''

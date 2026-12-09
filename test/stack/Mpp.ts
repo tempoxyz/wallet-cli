@@ -171,6 +171,20 @@ export async function start(): Promise<Server> {
         })
       }
       // An event stream whose one line passes the CLI's 1 MiB limit before it ends.
+      // One event in CRLF lines, whose first CRLF splits across two chunks.
+      case '/events/crlf':
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              const encoder = new TextEncoder()
+              controller.enqueue(encoder.encode('data: first\r'))
+              await new Promise((resolve) => setTimeout(resolve, 200))
+              controller.enqueue(encoder.encode('\ndata: second\r\n\r\n'))
+              controller.close()
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        )
       case '/events/huge':
         return new Response(`data: ${'x'.repeat(1_100_000)}`, {
           headers: { 'content-type': 'text/event-stream' },
@@ -222,6 +236,49 @@ export async function start(): Promise<Server> {
         return result.withReceipt(
           Response.json({ fortune: 'Your code compiles on the first try.' }),
         )
+      }
+      // The charge of /charge, whose paid response echoes the request that paid it.
+      case '/charge/echo': {
+        const body =
+          request.method === 'GET' || request.method === 'HEAD' ? '' : await request.clone().text()
+        const result = await payment.tempo.charge({ amount: '0.01' })(request)
+        if (result.status === 402) return result.challenge
+        return result.withReceipt(
+          Response.json({
+            body,
+            headers: Object.fromEntries(request.headers),
+            method: request.method,
+          }),
+        )
+      }
+      // The charge of /charge after the same charge on another chain, whose pathUSD has the same address.
+      case '/charge/multichain': {
+        const result = await payment.tempo.charge({ amount: '0.01' })(request)
+        if (result.status !== 402)
+          return result.withReceipt(Response.json({ paid: 'the charge on the local chain' }))
+        const [real] = Challenge.fromResponseList(result.challenge)
+        if (!real) return result.challenge
+        const other = Challenge.from({
+          ...real,
+          id: crypto.randomUUID(),
+          request: {
+            ...real.request,
+            methodDetails: { ...(real.request.methodDetails as object), chainId: 4217 },
+          },
+        } as never)
+        const headers = new Headers(result.challenge.headers)
+        headers.delete('www-authenticate')
+        headers.append('www-authenticate', Challenge.serialize(other))
+        headers.append('www-authenticate', Challenge.serialize(real))
+        return new Response(await result.challenge.text(), { headers, status: 402 })
+      }
+      // The charge of /charge, which never answers once paid, as a server that drops the connection.
+      case '/charge/hang': {
+        if (request.headers.get('authorization')) return new Promise<Response>(() => undefined)
+        const result = await payment.tempo.charge({ amount: '0.01' })(request)
+        return result.status === 402
+          ? result.challenge
+          : new Response('Unexpected', { status: 500 })
       }
       // A charge whose receipt names a reference that is no transaction hash.
       case '/charge/forged-receipt': {

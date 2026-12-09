@@ -39,7 +39,7 @@ export async function send(url: string, options: send.Options): Promise<send.Ret
     const response = await request(current, init)
     const location = response.headers.get('location')
     if (!options.follow || !redirects.has(response.status) || !location)
-      return { crossOrigin, response, url: current }
+      return { crossOrigin, init, response, url: current }
     await response.body?.cancel().catch(() => undefined)
     if (hop >= maxRedirects)
       throw Errors.from('E_NETWORK', `The request redirected more than ${maxRedirects} times.`)
@@ -98,6 +98,11 @@ export declare namespace send {
   type ReturnType = {
     /** Whether a redirect led to another origin. */
     crossOrigin: boolean
+    /**
+     * The request of the final hop, without the headers and the body that a redirect dropped. A
+     * paid retry sends it, so the retry carries only what reached the URL that asked for payment.
+     */
+    init: RequestInit
     response: Response
     /** The URL of the final response. */
     url: string
@@ -119,7 +124,6 @@ async function request(url: string, init: RequestInit) {
     throw Errors.from(
       'E_NETWORK',
       `The ${timeout ? 'request timed out' : `request to ${url} failed: ${reason}`}. Check the URL and the network.`,
-      { cause: error },
     )
   }
 }

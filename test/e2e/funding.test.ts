@@ -129,15 +129,36 @@ describe('request --funding auto', () => {
     })
   })
 
-  test('pays from the USDC that the remote payer holds, with no bridge', async () => {
+  test('pays from the USDC that the remote payer holds, with no bridge, once earlier bridges settle', async () => {
+    // An earlier attempt to the payer that never started holds none of its USDC.
+    const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
+    const directory = Path.join(home, 'id', 'funding', 'attempts')
+    Fs.mkdirSync(directory, { recursive: true })
+    const id = crypto.randomUUID()
+    const record = {
+      attemptId: id,
+      createdAt: Math.floor(Date.now() / 1000) - 3600,
+      destination: { chainId: Evm.chainId, name: 'base' },
+      fingerprint: 'f',
+      payer: keys.json.remotePayer,
+      requirement: { amount: '10000', asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
+      source: '0x0000000000000000000000000000000000000002',
+      tempoChainId: 1337,
+      url: 'https://example.com',
+    }
+    const hash = Crypto.createHash('sha256').update(id).digest('hex')
+    Fs.writeFileSync(Path.join(directory, `${hash}.json`), JSON.stringify(record))
+
     const run = await Cli.run(['request', '--funding', 'auto', server.url('/x402')], {
       home,
       human: true,
     })
+    const list = await Cli.run(['wallet', 'funding', 'list'], { home })
 
     expect(run.exitCode, run.stderr).toBe(0)
     expect(run.stderr).not.toContain('Bridging')
     expect(run.stdout).toBe('{"fortune":"Paid in USDC with x402."}')
+    expect(list.json.total).toBe(0)
   })
 })
 

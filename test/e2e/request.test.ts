@@ -161,6 +161,20 @@ describe('request', () => {
     ])
   })
 
+  test('--sse-json keeps an event whole when a CRLF splits across chunks', async () => {
+    const run = await Cli.run(['request', '--sse-json', server.url('/events/crlf')], {
+      home: Env.home(),
+    })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(
+      run.stdout
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line)),
+    ).toEqual([{ data: 'first\nsecond', event: 'data', ts: expect.any(String) }])
+  })
+
   test('--stream writes the body as it arrives', async () => {
     const run = await Cli.run(['request', '--stream', server.url('/events')], { home: Env.home() })
 
@@ -584,6 +598,45 @@ describe('request guards', () => {
     expect(failure(allowed)).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
   })
 
+  test('-L pays the request that reached the other origin, without the headers and body that the redirect dropped', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(
+      [
+        'request',
+        '-L',
+        '--allow-cross-origin-payment',
+        '--private-key',
+        privateKey,
+        '-H',
+        'X-Api-Key: secret',
+        '-d',
+        'card=4242',
+        server.url('/cross?path=/charge/echo&status=302'),
+      ],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toMatchObject({ body: '', method: 'GET' })
+    expect(run.json.headers['x-api-key']).toBeUndefined()
+    expect(run.json.headers.authorization).toMatch(/^Payment /)
+  })
+
+  test('pays the charge on its own chain when the server lists the same charge on another chain first', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(
+      ['request', '--private-key', privateKey, server.url('/charge/multichain')],
+      {
+        home: Env.home(),
+      },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toEqual({ paid: 'the charge on the local chain' })
+  })
+
   test('signs a free proof only for a realm that the URL owns, or one that --trust-proof-realm names', async () => {
     const privateKey = generatePrivateKey()
     const home = Env.home()
@@ -634,6 +687,17 @@ describe('request guards', () => {
     expect(run.stdout).toBe('')
   })
 
+  test('fails with E_PAYMENT_OUTCOME_UNKNOWN when a paid charge gets no response', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(
+      ['request', '--timeout', '3', '--private-key', privateKey, server.url('/charge/hang')],
+      { home: Env.home() },
+    )
+
+    expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
+  })
+
   test('strips terminal escape sequences from a refusal that quotes the server', async () => {
     const privateKey = generatePrivateKey()
     await Chain.fund(privateKeyToAccount(privateKey).address)
@@ -641,9 +705,11 @@ describe('request guards', () => {
       home: Env.home(),
     })
 
+    // The server received a signed charge, which it can still settle.
     expect(failure(run)).toMatchObject({
-      code: 'E_PAYMENT',
-      message: 'The server refused the payment: Refused for a test.',
+      code: 'E_PAYMENT_OUTCOME_UNKNOWN',
+      message:
+        'The server refused the payment: Refused for a test. It received a signed payment, which it can still settle, so check with the service before a retry.',
     })
     expect(run.stderr).not.toMatch(/[\u001b\u0007\u009b]/)
   })
