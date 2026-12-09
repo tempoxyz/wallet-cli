@@ -95,6 +95,25 @@ describe('swap', () => {
     expect(await balance(home, 'alphaUSD')).toBeCloseTo(before + Number(run.json.amountOut), 6)
   })
 
+  test('at a terminal, names the output a quote, since the swap bounds it', async () => {
+    const exactIn = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--yes'], {
+      env: { NO_COLOR: '1' },
+      home,
+      tty: true,
+    })
+    const exactOut = await Cli.run(
+      ['wallet', 'swap', '1', 'alphaUSD', 'pathUSD', '--exact-out', '--yes'],
+      { env: { NO_COLOR: '1' }, home, tty: true },
+    )
+
+    expect(exactIn.stdout.split('\n')[0]).toMatchInlineSnapshot(
+      `"Swapped 1 pathUSD for a quoted 0.9999 alphaUSD."`,
+    )
+    expect(exactOut.stdout.split('\n')[0]).toMatchInlineSnapshot(
+      `"Swapped a quoted 1.000101 alphaUSD for 1 pathUSD."`,
+    )
+  })
+
   test('swaps an exact output with --exact-out', async () => {
     const before = await balance(home, 'pathUSD')
     const run = await Cli.run(

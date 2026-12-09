@@ -84,7 +84,13 @@ export default Cli.command({
       if (data.status === 'dry_run') return `Dry run: ${pay} for ${get}. Nothing was signed.`
       if (data.status === 'reverted')
         return Render.paint('red', `The swap of ${pay} for ${get} reverted.`)
-      return Render.paint('green', `Swapped ${pay} for ${get}.`)
+      // One side is the quote, since the swap bounds it with --min-amount-out or --max-amount-in.
+      return Render.paint(
+        'green',
+        data.mode === 'exact_in'
+          ? `Swapped ${pay} for a quoted ${get}.`
+          : `Swapped a quoted ${pay} for ${get}.`,
+      )
     })()
     return [
       headline,
