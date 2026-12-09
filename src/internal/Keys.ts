@@ -122,6 +122,24 @@ export async function put(store: Store, entry: Entry) {
   })
 }
 
+/**
+ * Saves the new access key `entry`. The lock covers the check, so of two runs that approved one
+ * name, the second keeps the first's access key.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, when an access key of the name exists.
+ */
+export async function add(store: Store, entry: Entry) {
+  await update(store, async () => {
+    const entries = await list(store)
+    if (entries.some((other) => other.name === entry.name))
+      throw Errors.usage(
+        `An access key named "${entry.name}" exists. Pick another name, or revoke it first.`,
+        { cta: [{ command: `keys revoke ${entry.name}`, description: 'Revoke it' }] },
+      )
+    await store.setItem(item, [...entries, entry])
+  })
+}
+
 /** Removes the access key named `name`. Returns whether the store held it. */
 export function remove(store: Store, options: { name: string }) {
   return update(store, async () => {

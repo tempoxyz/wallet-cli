@@ -126,7 +126,7 @@ export async function create(context: Context.Context, options: create.Options) 
     ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
   }
-  await Keys.put(store, entry)
+  await Keys.add(store, entry)
   return entry
 }
 
