@@ -17,7 +17,7 @@ import * as Errors from './Errors.ts'
  */
 export function acquire(file: string, options: { timeout: number }) {
   Fs.mkdirSync(Path.dirname(file), { mode: 0o700, recursive: true })
-  const owner = `${process.pid}:${Math.round(performance.timeOrigin)}:${crypto.randomUUID()}`
+  const owner = `${process.pid}:${Math.round(performance.timeOrigin)}:${namespace()}:${crypto.randomUUID()}`
   const deadline = Date.now() + options.timeout
   for (;;) {
     try {
@@ -72,15 +72,28 @@ function reclaim(file: string, content: string) {
   }
 }
 
+/**
+ * Returns the PID namespace of this process, so a lock names the namespace whose PIDs it holds.
+ * Returns an empty string where the platform has no PID namespaces.
+ */
+function namespace() {
+  try {
+    return /\d+/.exec(Fs.readlinkSync('/proc/self/ns/pid'))?.[0] ?? ''
+  } catch {
+    return ''
+  }
+}
+
 /** Returns whether a live process holds the lock file `file` whose content is `content`. */
 function held(file: string, content: string) {
-  const [id, origin] = content.split(':')
+  const [id, origin, space] = content.split(':')
   const pid = Number(id)
+  const age = () => Date.now() - (Fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0)
   // The holder writes its owner right after it creates the file.
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
-    const modified = Fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    return Date.now() - modified < 5_000
-  }
+  if (!Number.isSafeInteger(pid) || pid <= 0) return age() < 5_000
+  // Another PID namespace, such as another container on the same home, hides its PIDs, so its lock
+  // holds until it is older than any locked section.
+  if (space !== namespace()) return age() < 600_000
   // A lock with this process's ID holds only if this process took it, not an earlier one.
   if (pid === process.pid) return origin === String(Math.round(performance.timeOrigin))
   try {
