@@ -104,6 +104,13 @@ describe('doctor', () => {
       'The access key "laptop" is valid. The chain registers it with its first transaction.',
     )
     expect(find(run, 'session').message).toMatch(/is logged in, and the session renews itself\.$/)
+
+    // Without the chain state, the access key may be revoked, so the check warns.
+    const offline = await Cli.run(['wallet', 'doctor'], {
+      env: { TEMPO_RPC_URL: `http://127.0.0.1:${await closedPort()}/` },
+      home,
+    })
+    expect(find(offline, 'key:laptop')).toMatchObject({ status: 'warn' })
   })
 
   test('fails for a store that others can read, and --fix restores mode 0600', async () => {

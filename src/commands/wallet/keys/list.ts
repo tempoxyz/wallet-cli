@@ -29,7 +29,10 @@ export default Cli.command({
           .boolean()
           .nullable()
           .describe('Whether the chain registered the access key. Null when the read failed'),
-        revoked: z.boolean(),
+        revoked: z
+          .boolean()
+          .nullable()
+          .describe('Whether the user revoked the access key. Null when the read failed'),
         tempoId: z
           .object({
             device: z
@@ -107,7 +110,7 @@ export default Cli.command({
           }),
           name: entry.name,
           published: state ? (state.published ?? null) : null,
-          revoked: state?.revoked ?? false,
+          revoked: state ? (state.revoked ?? null) : null,
           tempoId: connection
             ? {
                 device: live.get(entry.address.toLowerCase())?.device ?? null,

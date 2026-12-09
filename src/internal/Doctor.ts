@@ -318,7 +318,15 @@ async function checkIdentity(context: Context.Context): Promise<Finding[]> {
       )
       return
     }
-    if (state?.revoked) {
+    if (state?.published === undefined) {
+      findings.push({
+        message: `The CLI could not read the chain state of the access key "${entry.name}", so it may be revoked or spent. Check the RPC, and run \`tempo wallet doctor\` again.`,
+        name,
+        status: 'warn',
+      })
+      return
+    }
+    if (state.revoked) {
       findings.push({
         ...(entry.kind === 'login'
           ? { cta: { command: 'keys refresh', description: 'Approve a new login key' } }
@@ -446,9 +454,16 @@ async function legacyChannels(file: string) {
 /** Checks for payment sessions whose close grace period ended, so their deposits can be withdrawn. */
 function checkSessions(context: Context.Context): Finding {
   const now = Math.floor(Date.now() / 1000)
-  const ready = Sessions.list(context.env, { chainId: context.network.chainId }).filter(
-    (record) => Sessions.status(record, { now }) === 'finalizable',
-  )
+  const records = (() => {
+    try {
+      return Sessions.list(context.env, { chainId: context.network.chainId })
+    } catch (error) {
+      return error as Error
+    }
+  })()
+  if (records instanceof Error)
+    return { message: records.message, name: 'sessions', status: 'fail' }
+  const ready = records.filter((record) => Sessions.status(record, { now }) === 'finalizable')
   if (ready.length === 0)
     return { message: 'No session waits to be finalized.', name: 'sessions', status: 'ok' }
   return {

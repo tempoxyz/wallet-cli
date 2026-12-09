@@ -111,6 +111,7 @@ describe('keys list', () => {
     expect(claude).toMatchObject({
       limits: [{ limit: '5', remaining: null, symbol: 'pathUSD' }],
       published: null,
+      revoked: null,
     })
   })
 
