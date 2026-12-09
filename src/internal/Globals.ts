@@ -6,6 +6,7 @@
 import { z } from 'incur'
 
 import * as Errors from './Errors.ts'
+import * as Network from './Network.ts'
 
 /** The global options. */
 export const schema = z.object({
@@ -46,7 +47,8 @@ export function read(context: { globals?: unknown }): Globals {
     )
   // Each network has its own store, so another network can hold another access key of that name.
   const network = process.env[pinnedNetworkVariable]
-  if (pinned && globals.network !== undefined && globals.network !== network)
+  // incur passes the server's own --network to each call, in any spelling that `Network.parse` takes.
+  if (pinned && globals.network !== undefined && Network.parse(globals.network) !== network)
     throw Errors.usage(
       `This MCP server signs only on ${network}. Omit the network argument, or register another server with \`tempo wallet --network ${globals.network} mcp add\`.`,
     )

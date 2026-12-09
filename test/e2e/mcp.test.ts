@@ -134,6 +134,46 @@ describe('mcp server', () => {
     },
   )
 
+  test('takes its own --network in any spelling, and refuses doctor --fix', async () => {
+    const server = Cli.start(['wallet', '--key', 'laptop', '--network', ' LOCAL ', '--mcp'], {
+      home,
+      human: true,
+    })
+    const send = (message: object) => server.input(`${JSON.stringify(message)}\n`)
+    send({
+      id: 1,
+      jsonrpc: '2.0',
+      method: 'initialize',
+      params: {
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1' },
+        protocolVersion: '2024-11-05',
+      },
+    })
+    await server.waitFor(/"id":1/)
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    send({
+      id: 2,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { arguments: { arguments: {}, name: 'whoami' }, name: 'call_read_tool' },
+    })
+    const reply = await server.waitFor(/[^\n]*"id":2[^\n]*/)
+    send({
+      id: 3,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        arguments: { arguments: { fix: true, yes: true }, name: 'doctor' },
+        name: 'call_write_tool',
+      },
+    })
+    await server.waitFor(/acts only on the access key \\"laptop\\"[^\n]*"id":3/)
+    server.kill()
+
+    expect(reply[0]).toContain('\\"network\\":\\"local\\"')
+  })
+
   test('keeps the network that it resolved at start when the saved network changes', async () => {
     await Cli.run(['wallet', 'config', 'set', 'network', 'local', '--yes'], { home })
     const server = Cli.start(['wallet', '--key', 'laptop', '--mcp'], {

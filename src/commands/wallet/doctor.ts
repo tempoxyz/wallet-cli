@@ -9,6 +9,7 @@ import { Cli, z } from 'incur'
 import * as Config from '../../internal/Config.ts'
 import * as Context from '../../internal/Context.ts'
 import * as Doctor from '../../internal/Doctor.ts'
+import * as Globals from '../../internal/Globals.ts'
 
 export default Cli.command({
   description:
@@ -62,6 +63,8 @@ export default Cli.command({
       }
     })()
     const context = Context.from(c, { config })
+    // A fix can remove access keys of any name, which a pinned MCP server must not touch.
+    if (c.options.fix) Globals.assertPinned()
     const checks = await Doctor.run(context, { fix: c.options.fix, yes: c.options.yes })
     const ok = checks.every((check) => check.status !== 'fail')
     // The report is the output either way, so a failure sets the exit code instead of throwing.
