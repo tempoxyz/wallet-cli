@@ -265,6 +265,36 @@ export async function operation(env: NodeJS.ProcessEnv, options: { id: string })
   return FileStore.create({ directory: Funding.operations(env) }).get(options.id)
 }
 
+/**
+ * Returns `client` with fees estimated at the fee cap that signing fills. The routes declare twice
+ * the estimated gas fee and refuse to sign a transaction whose gas limit times fee cap exceeds it.
+ * The node fills a cap of twice the base fee plus the priority fee, which Viem then multiplies,
+ * while Viem estimates the multiplied base fee plus the priority fee: the cap alone took up all of
+ * the headroom, and any gas above the estimate, such as an expiring nonce's, failed the bridge.
+ */
+async function withSigningFees(client: Client): Promise<Client> {
+  if (!client.chain) return client
+  const { estimateMaxPriorityFeePerGas } = await import('viem/actions')
+  return {
+    ...client,
+    chain: {
+      ...client.chain,
+      fees: {
+        ...client.chain.fees,
+        async estimateFeesPerGas({ block, multiply, request, type }) {
+          if (type !== 'eip1559' || typeof block.baseFeePerGas !== 'bigint') return null
+          const maxPriorityFeePerGas =
+            request?.maxPriorityFeePerGas ?? (await estimateMaxPriorityFeePerGas(client))
+          return {
+            maxFeePerGas: multiply(2n * block.baseFeePerGas + maxPriorityFeePerGas),
+            maxPriorityFeePerGas,
+          }
+        },
+      },
+    },
+  }
+}
+
 /** Returns the funder that bridges from `options.asset` to the payer's USDC. */
 async function create(
   client: Client,
@@ -338,7 +368,7 @@ async function routes(
       }),
       transport: viem.http(destination.rpcUrl, { retryCount: 1 }),
     }) as Client,
-    [network.chainId]: client,
+    [network.chainId]: await withSigningFees(client),
   }
 
   const result: import('machine-fetch/cross-chain').CrossChain.Route[] = []
