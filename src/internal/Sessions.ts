@@ -444,25 +444,28 @@ export async function requestClose(client: Signer, record: Record) {
       functionName: 'requestClose',
     } as never,
   )
-  await mined(waitForTransactionReceipt(client as never, { hash }), { action: 'close request' })
+  await mined(waitForTransactionReceipt(client as never, { hash }), {
+    action: 'close request',
+    hash,
+  })
   return hash
 }
 
 /**
- * Waits for the receipt of a legacy escrow transaction. A reverted transaction changed nothing, so
- * the channel keeps its record.
+ * Waits for the receipt of the legacy escrow transaction `options.hash`. A reverted transaction, or
+ * another transaction that replaced it at its nonce, changed nothing, so the channel keeps its record.
  *
- * @throws {Errors.CliError} With `E_PAYMENT`, when the transaction reverted.
+ * @throws {Errors.CliError} With `E_PAYMENT`, when the transaction reverted or another replaced it.
  */
 async function mined(
   receipt: Promise<{ status: 'reverted' | 'success'; transactionHash: `0x${string}` }>,
-  options: { action: string },
+  options: { action: string; hash: `0x${string}` },
 ) {
   const { status, transactionHash } = await receipt
-  if (status !== 'success')
+  if (status !== 'success' || transactionHash.toLowerCase() !== options.hash.toLowerCase())
     throw Errors.from(
       'E_PAYMENT',
-      `The ${options.action} ${transactionHash} reverted, so the session stays as it was. Run \`tempo wallet sessions sync\`, then try again.`,
+      `The ${options.action} ${options.hash} ${status === 'success' ? `was replaced by ${transactionHash}` : 'reverted'}, so the session stays as it was. Run \`tempo wallet sessions sync\`, then try again.`,
     )
 }
 
@@ -489,7 +492,7 @@ export async function withdraw(client: Signer, record: Record) {
       functionName: 'withdraw',
     } as never,
   )
-  await mined(waitForTransactionReceipt(client as never, { hash }), { action: 'withdrawal' })
+  await mined(waitForTransactionReceipt(client as never, { hash }), { action: 'withdrawal', hash })
   return hash
 }
 
