@@ -228,25 +228,20 @@ jobs:
   # Types and the test suite, once per release and sharded as in CI, run alongside the builds;
   # publishing waits for them.
   verify:
-    name: Verify ${{ matrix.os }} (${{ matrix.shard }}/${{ matrix.shards }})
+    name: Verify (${{ matrix.shard }}/3)
     permissions:
       contents: read
       id-token: write
+      # The local stack pulls the pinned ghcr.io/tempoxyz images.
+      packages: read
     needs: [parse-tag]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # Linux x64 sharded as in CI; every other platform that ships a binary runs the
-      # whole suite once, since ci.yml tests only on Linux x64.
+      # The end-to-end suite runs against the local stack, which needs Docker and the stack's
+      # Linux images, so it runs on Linux x64, sharded as in CI.
       matrix:
-        include:
-          - { os: ubuntu-latest, shard: 1, shards: 5 }
-          - { os: ubuntu-latest, shard: 2, shards: 5 }
-          - { os: ubuntu-latest, shard: 3, shards: 5 }
-          - { os: ubuntu-latest, shard: 4, shards: 5 }
-          - { os: ubuntu-latest, shard: 5, shards: 5 }
-          - { os: ubuntu-24.04-arm, shard: 1, shards: 1 }
-          - { os: macos-latest, shard: 1, shards: 1 }
+        shard: [1, 2, 3]
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
@@ -269,11 +264,20 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Check types
-        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
+        if: matrix.shard == 1
         run: pnpm check:types
 
+      - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Each shard starts its own local stack in the suite's global setup.
       - name: Run tests
-        run: pnpm test --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm test --shard=${{ matrix.shard }}/3
 
   # The release signer, built once alongside the binaries rather than in each publish job.
   signer:
