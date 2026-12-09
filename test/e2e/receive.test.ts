@@ -27,7 +27,7 @@ describe('receive', () => {
       cta: {
         commands: [
           {
-            command: `tempo wallet send 2.5 0x20c0000000000000000000000000000000000001 ${account} --memo ${run.json.memo}`,
+            command: `tempo wallet send 2.5 0x20c0000000000000000000000000000000000001 ${account} --memo ${run.json.memo} --network local`,
             description: 'The command that the payer runs',
           },
         ],

@@ -124,7 +124,10 @@ export default Cli.command({
           cta: {
             commands: [
               {
-                command: `send ${request.amount} ${token.address} ${address} --memo ${memo}`,
+                command: Network.command(
+                  context.network,
+                  `send ${request.amount} ${token.address} ${address} --memo ${memo}`,
+                ),
                 description: 'The command that the payer runs',
               },
             ],
