@@ -294,6 +294,23 @@ export async function start(): Promise<Server> {
           ? result.challenge
           : new Response('Unexpected', { status: 500 })
       }
+      // A charge whose paid response breaks off in its body.
+      case '/charge/cut': {
+        const result = await payment.tempo.charge({ amount: '0.01' })(request)
+        if (result.status === 402) return result.challenge
+        return result.withReceipt(
+          new Response(
+            new ReadableStream({
+              // The status and the first bytes reach the CLI before the body breaks off.
+              async start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"fortune":'))
+                await new Promise((resolve) => setTimeout(resolve, 200))
+                controller.error(new Error('The connection broke off.'))
+              },
+            }),
+          ),
+        )
+      }
       // A charge whose receipt names a reference that is no transaction hash.
       case '/charge/forged-receipt': {
         const result = await payment.tempo.charge({ amount: '0.01' })(request)

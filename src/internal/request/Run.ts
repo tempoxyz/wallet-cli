@@ -28,6 +28,8 @@ export async function execute(options: execute.Options) {
   let replay: Response | undefined
   // The offer that the CLI selected. The payer sees only its challenges, so it pays no other offer.
   let selected: Offers.Offer | undefined
+  // The first response to a paid request, which a paid stream's headers and metadata come from.
+  let paidResponse: Response | undefined
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const held = replay
     replay = undefined
@@ -53,6 +55,11 @@ export async function execute(options: execute.Options) {
         ).response
       return globalThis.fetch(input, { ...init, redirect: 'manual' })
     })()
+    if (
+      response.status !== 402 &&
+      /^payment /i.test(new Headers(init?.headers).get('authorization') ?? '')
+    )
+      paidResponse ??= response
     return selected ? Offers.only(response, selected) : response
   }
   const context = Context.from(options.command, { mpp: { fetch } })
@@ -601,7 +608,37 @@ export async function execute(options: execute.Options) {
           throw Pay.refusal(error)
         })
         const lines = flags.sseJson ? Output.dataJson(events) : passthrough(events)
-        await Output.stream(target, lines)
+        const response = paidResponse
+        if (response && flags.dumpHeader)
+          await Output.write(
+            { file: flags.dumpHeader, stdout: process.stdout },
+            Output.headerText(response),
+          )
+        await unknownOnFailure(() =>
+          Output.stream(
+            target,
+            lines,
+            response && flags.include ? Output.headerText(response) : '',
+          ),
+        )
+        if (response && flags.writeMeta)
+          await Output.meta(flags.writeMeta, {
+            elapsedMs: Date.now() - started,
+            payment: {
+              amount: Tokens.format(manager.cumulative),
+              chainId: network.chainId,
+              channelId: manager.channelId ?? null,
+              intent: 'session',
+              network: network.name,
+              payer: payer.account,
+              session,
+              token: Offers.token(offer),
+            },
+            response,
+            signer:
+              payer.source !== 'key' ? { address: payer.account, source: payer.source } : undefined,
+            url: plan.url,
+          })
         log(
           `Paid ${Tokens.format(manager.cumulative)} in total on session ${manager.channelId ?? ''}`,
         )
@@ -658,6 +695,21 @@ async function* passthrough(events: AsyncIterable<string>) {
  *   `E_HTTP` after the body for another status of 400 or more, and `E_PAYMENT_OUTCOME_UNKNOWN` when
  *   a paid request fails after the server took the credential.
  */
+/**
+ * Runs `fn`, which reads or writes the response of a paid request. The service may have settled the
+ * payment already, so a failure reports an unknown outcome.
+ *
+ * @throws {Errors.CliError} With `E_PAYMENT_OUTCOME_UNKNOWN`, when `fn` fails.
+ */
+async function unknownOnFailure(fn: () => Promise<void>) {
+  await fn().catch((error: unknown) => {
+    throw Errors.from(
+      'E_PAYMENT_OUTCOME_UNKNOWN',
+      `The response of the paid request failed: ${(error as Error).message} The payment may have completed. Check with the service before you try again.`,
+    )
+  })
+}
+
 async function deliver(options: {
   flags: Flags.Options
   /** Whether the paid request carried only a zero-amount proof, which moves no funds. */
@@ -707,16 +759,19 @@ async function deliver(options: {
       url: options.plan.url,
     })
 
-  if (flags.head) {
-    await response.body?.cancel().catch(() => undefined)
-    await Output.write(target, headers)
-  } else if (flags.sseJson && response.ok)
-    await Output.stream(target, Output.sseJson(Output.body(response)), headers)
-  else if (flags.stream || flags.sse) await Output.stream(target, Output.body(response), headers)
-  else {
-    const body = new Uint8Array(await response.arrayBuffer())
-    await Output.write(target, headers ? Buffer.concat([Buffer.from(headers), body]) : body)
+  const write = async () => {
+    if (flags.head) {
+      await response.body?.cancel().catch(() => undefined)
+      await Output.write(target, headers)
+    } else if (flags.sseJson && response.ok)
+      await Output.stream(target, Output.sseJson(Output.body(response)), headers)
+    else if (flags.stream || flags.sse) await Output.stream(target, Output.body(response), headers)
+    else {
+      const body = new Uint8Array(await response.arrayBuffer())
+      await Output.write(target, headers ? Buffer.concat([Buffer.from(headers), body]) : body)
+    }
   }
+  await (options.paid && !options.free ? unknownOnFailure(write) : write())
 
   if (response.status >= 400) {
     if (options.paid)

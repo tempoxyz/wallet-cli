@@ -717,6 +717,16 @@ describe('request guards', () => {
     expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
   })
 
+  test('fails with E_PAYMENT_OUTCOME_UNKNOWN when the body of a paid charge breaks off', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(['request', '--private-key', privateKey, server.url('/charge/cut')], {
+      home: Env.home(),
+    })
+
+    expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
+  })
+
   test('strips terminal escape sequences from a refusal that quotes the server', async () => {
     const privateKey = generatePrivateKey()
     await Chain.fund(privateKeyToAccount(privateKey).address)
@@ -816,6 +826,35 @@ describe('request as a logged-in user', () => {
     expect(run.exitCode).toBe(4)
     expect(failure(run)).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
     expect(failure(run).message).toContain('more than the spending cap of 0.01')
+  })
+
+  test('writes --write-meta and --dump-header for a paid stream', async () => {
+    const dir = Env.home()
+    const meta = Path.join(dir, 'meta.json')
+    const headers = Path.join(dir, 'headers.txt')
+    const run = await Cli.run(
+      [
+        'request',
+        '--sse-json',
+        '--max-spend',
+        '1',
+        '--write-meta',
+        meta,
+        '--dump-header',
+        headers,
+        server.url('/stream'),
+      ],
+      { home },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(JSON.parse(Fs.readFileSync(meta, 'utf8'))).toMatchObject({
+      payment: { intent: 'session', network: 'local' },
+      status: 200,
+    })
+    expect(Fs.readFileSync(headers, 'utf8')).toMatch(
+      /^HTTP 200\n[^]*content-type: text\/event-stream/,
+    )
   })
 
   test('pays each event of a stream with --sse-json', async () => {
