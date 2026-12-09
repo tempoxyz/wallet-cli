@@ -298,6 +298,20 @@ export async function start(): Promise<Server> {
         headers.delete('payment-required')
         return new Response(await result.challenge.text(), { headers, status: 402 })
       }
+      // The MPP evm charge of /evm, which never answers once paid, as a server that drops the
+      // connection after it receives the credential.
+      case '/evm/hang': {
+        if (request.headers.get('authorization')) return new Promise<Response>(() => undefined)
+        const result = await payment.evm.charge({ amount: '0.01', description: 'A fortune' })(
+          request,
+        )
+        const headers = new Headers(result.status === 402 ? result.challenge.headers : undefined)
+        headers.delete('payment-required')
+        return new Response(result.status === 402 ? await result.challenge.text() : null, {
+          headers,
+          status: 402,
+        })
+      }
       case '/free':
         return Response.json({ free: true })
       case '/redirect':
@@ -363,6 +377,23 @@ export async function start(): Promise<Server> {
           return result.withReceipt(Response.json({ fortune: 'Paid in USDC with x402.' }))
         const headers = new Headers(result.challenge.headers)
         headers.delete('www-authenticate')
+        return new Response(await result.challenge.text(), { headers, status: 402 })
+      }
+      // The x402 offer of /x402 with a `nonce-v1` settlement binding and no Tempo address, which
+      // mppx refuses to sign.
+      case '/x402/unbound': {
+        const result = await payment.evm.charge({ amount: '0.01', description: 'A fortune' })(
+          request,
+        )
+        if (result.status !== 402) return new Response('Unexpected payment.', { status: 500 })
+        const headers = new Headers(result.challenge.headers)
+        headers.delete('www-authenticate')
+        const required = JSON.parse(atob(headers.get('payment-required') ?? '')) as {
+          accepts: { extra?: Record<string, unknown> }[]
+        }
+        for (const offer of required.accepts)
+          offer.extra = { ...offer.extra, tempoSettlementBinding: 'nonce-v1' }
+        headers.set('payment-required', btoa(JSON.stringify(required)))
         return new Response(await result.challenge.text(), { headers, status: 402 })
       }
       default:

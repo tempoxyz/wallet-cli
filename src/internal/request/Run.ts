@@ -425,6 +425,8 @@ export async function execute(options: execute.Options) {
     const funding =
       held < offer.amount
         ? await (async () => {
+            // A bridge costs fees, so the offer must be one that mppx signs before any funds move.
+            await Evm.sign(found.account, { offer })
             const Bridge = await import('../Bridge.ts')
             const tempo = await (async () => {
               if (found.source === 'wallet') {
@@ -470,17 +472,10 @@ export async function execute(options: execute.Options) {
         : undefined
 
     log(`Paying ${usdc(offer.amount)} USDC on ${destination.name} at ${new URL(url).origin}`)
-    const response = await Evm.pay(found.account, { fetch, init: plan.init, offer, url })
-      // The server holds the signed payment, so the bridged USDC counts as spent.
-      .finally(() => funding?.settled())
-      .catch((error: unknown) => {
-        if (error instanceof Errors.CliError) throw error
-        // The server may hold the signed authorization, and settle it, although no response came.
-        throw Errors.from(
-          'E_PAYMENT_OUTCOME_UNKNOWN',
-          `The paid request failed after the CLI sent the signed payment: ${(error as Error).message}. The service may settle it, so check with ${new URL(url).origin} before you retry.`,
-        )
-      })
+    // The server holds the signed payment, so the bridged USDC counts as spent.
+    const response = await Evm.pay(found.account, { fetch, init: plan.init, offer, url }).finally(
+      () => funding?.settled(),
+    )
     const payment = response.ok
       ? {
           amount: usdc(offer.amount),

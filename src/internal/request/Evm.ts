@@ -157,25 +157,13 @@ function check(
 }
 
 /**
- * Pays `offer` with `account`: signs an EIP-3009 authorization for exactly the offer, and sends
- * the request once more with the credential. Returns the response to the paid request.
+ * Returns the credential of `options.offer`, signed by `account`: an EIP-3009 authorization for
+ * exactly the offer. It moves nothing, so a check before a bridge can sign and discard it.
  *
- * @throws {Errors.CliError} With `E_PAYMENT` when mppx refuses to sign the offer.
+ * @throws {Errors.CliError} With `E_PAYMENT`, when mppx refuses to sign the offer.
  */
-export async function pay(
-  account: import('viem').Account,
-  options: {
-    fetch: typeof globalThis.fetch
-    init: RequestInit
-    offer: Offer
-    url: string
-  },
-) {
-  const [{ evm, Mppx }, { Assets }, { Types }] = await Promise.all([
-    import('mppx/client'),
-    import('mppx/evm'),
-    import('mppx/x402'),
-  ])
+export async function sign(account: import('viem').Account, options: { offer: Offer }) {
+  const [{ evm, Mppx }, { Assets }] = await Promise.all([import('mppx/client'), import('mppx/evm')])
   const { destination } = options.offer
   const payment = Mppx.create({
     methods: [
@@ -198,20 +186,48 @@ export async function pay(
     ],
     polyfill: false,
   })
-  const credential = await payment
-    .createCredential(options.offer.response)
-    .catch((error: unknown) => {
-      throw Errors.from(
-        'E_PAYMENT',
-        `The CLI could not sign the payment: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
-      )
-    })
+  return payment.createCredential(options.offer.response).catch((error: unknown) => {
+    throw Errors.from(
+      'E_PAYMENT',
+      `The CLI could not sign the payment: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+    )
+  })
+}
+
+/**
+ * Signs the offer `options.offer` with `account`, and sends the request again with the credential:
+ * in `PAYMENT-SIGNATURE` for x402, or in `Authorization` for MPP. Returns the response.
+ *
+ * @throws {Errors.CliError} With `E_PAYMENT`, when mppx cannot sign the offer, and with
+ *   `E_PAYMENT_OUTCOME_UNKNOWN` for any failure of the paid request, which carries the credential.
+ */
+export async function pay(
+  account: import('viem').Account,
+  options: {
+    fetch: typeof globalThis.fetch
+    init: RequestInit
+    offer: Offer
+    url: string
+  },
+) {
+  const [{ Types }, credential] = await Promise.all([
+    import('mppx/x402'),
+    sign(account, { offer: options.offer }),
+  ])
   const headers = new Headers(options.init.headers)
   headers.set(
     options.offer.kind === 'x402' ? Types.paymentSignatureHeader : 'authorization',
     credential,
   )
-  return options.fetch(options.url, { ...options.init, headers })
+  return options.fetch(options.url, { ...options.init, headers }).catch((error: unknown) => {
+    // The server can hold the signed authorization and settle it, although no response came, so
+    // no failure of the paid request is safe to retry.
+    const message = error instanceof Error ? error.message : String(error)
+    throw Errors.from(
+      'E_PAYMENT_OUTCOME_UNKNOWN',
+      `The paid request failed after the CLI sent the signed payment: ${message} The service can still settle it, so check with ${new URL(options.url).origin} before a retry.`,
+    )
+  })
 }
 
 /**

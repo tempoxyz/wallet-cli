@@ -352,6 +352,39 @@ describe('request', () => {
     expect(failure(run).cta.commands[0].command).toContain('tempo request --funding auto')
   })
 
+  test('fails with E_PAYMENT_OUTCOME_UNKNOWN when a paid EVM request gets no response', async () => {
+    const privateKey = generatePrivateKey()
+    await Evm.mint({ amount: 1_000_000n, to: privateKeyToAccount(privateKey).address })
+    const run = await Cli.run(
+      ['request', '--timeout', '3', '--private-key', privateKey, server.url('/evm/hang')],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode).toBe(4)
+    expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
+  })
+
+  test('--funding auto refuses an offer that mppx cannot sign before it bridges', async () => {
+    const home = Env.home()
+    const run = await Cli.run(
+      [
+        'request',
+        '--funding',
+        'auto',
+        '--private-key',
+        generatePrivateKey(),
+        server.url('/x402/unbound'),
+      ],
+      { home },
+    )
+    const funding = await Cli.run(['wallet', 'funding', 'list', '--format', 'json'], { home })
+
+    expect(run.exitCode).toBe(4)
+    expect(failure(run)).toMatchObject({ code: 'E_PAYMENT' })
+    expect(failure(run).message).toContain('The CLI could not sign the payment')
+    expect(JSON.parse(funding.stdout)).toMatchObject({ operations: [], total: 0 })
+  })
+
   test('--payment-network tempo refuses an offer only on base', async () => {
     const run = await Cli.run(
       [
