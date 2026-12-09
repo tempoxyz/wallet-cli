@@ -59,6 +59,9 @@ export default Cli.command({
       maxSpend: z.string().nullable().describe('The spending cap, in MACH. Absent without one'),
       network: z.string(),
       rawAmount: z.string().describe('The charge, in MACH base units'),
+      recipients: z
+        .array(z.string())
+        .describe('The addresses that the challenge pays, its split recipients included'),
       settlementCurrency: z.string().describe("The challenge's token"),
       token: z.literal('MACH'),
       wallet: z.string().nullable().describe('The Tempo Account that paid. Absent for --dry-run'),

@@ -139,6 +139,9 @@ describe('transfer', () => {
         "maxSpend": null,
         "network": "testnet",
         "rawAmount": "1500000",
+        "recipients": [
+          "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+        ],
         "settlementCurrency": "0x20c000000000000000000000f37de3740adec032",
         "token": "MACH",
         "wallet": null,
@@ -197,7 +200,7 @@ describe('transfer', () => {
     expect(unconfirmed.json).toMatchObject({
       code: 'E_USAGE',
       message:
-        'Pay 1.5 MACH for the challenge on testnet? Pass --yes to confirm without a terminal.',
+        'Pay 1.5 MACH to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 on testnet? Pass --yes to confirm without a terminal.',
     })
   })
 })

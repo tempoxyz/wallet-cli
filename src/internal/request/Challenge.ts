@@ -70,6 +70,16 @@ export async function pay(
     flag: options.maxSpend,
     saved: Config.read({ env }).maxSpend,
   })
+  // The challenge alone picks where the funds go, so the preview and the confirmation name each
+  // recipient, the split recipients included.
+  const request = offer.request as {
+    methodDetails?: { splits?: readonly { recipient?: unknown }[] | undefined } | undefined
+    recipient?: unknown
+  }
+  const recipients = [
+    request.recipient,
+    ...(request.methodDetails?.splits ?? []).map((split) => split.recipient),
+  ].filter((recipient): recipient is string => typeof recipient === 'string')
   const output = {
     amount: Tokens.format(amount),
     chainId: network.chainId,
@@ -77,6 +87,7 @@ export async function pay(
     maxSpend: cap.explicit ? cap.value : null,
     network: network.name,
     rawAmount: amount.toString(),
+    recipients,
     settlementCurrency: Offers.token(offer),
     token: 'MACH' as const,
   }
@@ -97,9 +108,12 @@ export async function pay(
       `The charge costs ${output.amount} MACH, more than the spending cap of ${cap.value}. To allow it, pass --max-spend ${output.amount}.`,
       { cta: [{ command: retry, description: `Allow a payment of ${output.amount} MACH` }] },
     )
-  await Process.confirm(`Pay ${output.amount} MACH for the challenge on ${network.name}?`, {
-    yes: options.yes,
-  })
+  await Process.confirm(
+    `Pay ${output.amount} MACH to ${recipients.join(', ')} on ${network.name}?`,
+    {
+      yes: options.yes,
+    },
+  )
 
   const privateKey = env.TEMPO_PRIVATE_KEY
     ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
@@ -172,6 +186,7 @@ export declare namespace pay {
     maxSpend: string | null
     network: string
     rawAmount: string
+    recipients: string[]
     settlementCurrency: `0x${string}`
     token: 'MACH'
     wallet: `0x${string}` | null
