@@ -10,8 +10,8 @@ catalogs:
       specifier: 26.5.1
       version: 26.5.1
     accounts:
-      specifier: 1.29.20261208230854
-      version: 1.29.20261208230854
+      specifier: 1.30.20261209012151
+      version: 1.30.20261209012151
     bun:
       specifier: 1.4.4
       version: 1.4.4
@@ -67,7 +67,7 @@ importers:
     dependencies:
       accounts:
         specifier: 'catalog:'
-        version: 1.29.20261208230854(mppx@0.22.8)(typescript@7.0.2)(viem@2.58.10)(zod@4.6.7)
+        version: 1.30.20261209012151(mppx@0.22.8)(typescript@7.0.2)(viem@2.58.10)(zod@4.6.7)
       incur:
         specifier: 'catalog:'
         version: 0.11.0
@@ -1176,8 +1176,8 @@ packages:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
     engines: {node: '>=6.5'}
 
-  accounts@1.29.20261208230854:
-    resolution: {integrity: sha512-45/31Abx0Q01bEowCu/XPsZbja0sedyh8b3CTqH/n1fvOTJDCUhLaYiSl65KdSQ7LIV5JoWwCrck3rQoi1k7eg==}
+  accounts@1.30.20261209012151:
+    resolution: {integrity: sha512-fuoKIoXRn74Hng1X0ohFy2IhwFaWLBE1YeUFq1R2IHjuJRtGX2+ga7n+i23XJXCcHa9UL3A0BY5YJKYRbkA/lg==}
     peerDependencies:
       '@playwright/test': '>=1.43'
       '@wagmi/core': ^3.6.7
@@ -2983,7 +2983,7 @@ snapshots:
     dependencies:
       event-target-shim: 5.0.1
 
-  accounts@1.29.20261208230854(mppx@0.22.8)(typescript@7.0.2)(viem@2.58.10)(zod@4.6.7):
+  accounts@1.30.20261209012151(mppx@0.22.8)(typescript@7.0.2)(viem@2.58.10)(zod@4.6.7):
     dependencies:
       jose: 6.2.17
       mppx: 0.22.8(typescript@7.0.2)(viem@2.58.10)

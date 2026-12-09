@@ -4,8 +4,6 @@
  * access key is approved on the real device page.
  * @module
  */
-import * as Os from 'node:os'
-
 import { privateKeyToAccount } from 'viem/accounts'
 
 import * as Cli from './Cli.ts'
@@ -109,8 +107,8 @@ describe('keys list', () => {
     expect(
       run.json.keys.map((key: { name: string; tempoId: unknown }) => [key.name, key.tempoId]),
     ).toEqual([
-      // The SDK's device sign-in names the login key after the host, not after --name.
-      ['laptop', { device: Os.hostname().slice(0, 64), live: true }],
+      // The login names its access key after --name, as the device page showed it.
+      ['laptop', { device: 'laptop', live: true }],
       ['claude', { device: 'claude', live: true }],
       ['remote', { device: 'remote', live: true }],
     ])

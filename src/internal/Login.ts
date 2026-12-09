@@ -122,7 +122,8 @@ export async function run(context: Context.Context, options: run.Options): Promi
   })
 
   const session = await accounts.device
-    .signIn({ accessKey: request as never })
+    // Tempo ID's device page and connections page show the login key by `device`.
+    .signIn({ accessKey: request as never, device: options.name })
     .catch(async (error: unknown) => {
       throw await Errors.normalize(error)
     })
