@@ -31,8 +31,8 @@ export function memo(note?: string): `0x${string}` {
 }
 
 /**
- * Waits until `account` receives at least `amount` of `token` with `memo`, from the current block
- * on. Returns the transfer's hash, its sender, and its amount.
+ * Waits until `account` receives at least `amount` of `token` with `memo`, from `fromBlock` on, or
+ * from the current block. Returns the transfer's hash, its sender, and its amount.
  *
  * @throws {Errors.CliError} With `E_POLL_TIMEOUT`, when no such transfer arrives in `timeout`
  *   seconds.
@@ -45,9 +45,9 @@ export async function wait(network: Network.Network, options: wait.Options) {
   ])
   const event = Abis.tip20.find((item) => item.type === 'event' && item.name === 'TransferWithMemo')
   const deadline = Date.now() + options.timeout * 1000
-  let fromBlock = await getBlockNumber(rpc)
+  let fromBlock = options.fromBlock ?? (await getBlockNumber(rpc))
   // The payer reads the memo only after the first block to watch is known, so no transfer is missed.
-  options.onReady?.()
+  options.onReady?.({ fromBlock })
 
   while (true) {
     const toBlock = await getBlockNumber(rpc)
@@ -82,9 +82,11 @@ export declare namespace wait {
     account: `0x${string}`
     /** The least amount, in base units. A larger transfer also counts. */
     amount: bigint
+    /** The first block to read. Defaults to the current block. */
+    fromBlock?: bigint | undefined
     memo: `0x${string}`
-    /** Runs once the wait watches the chain, such as to show the memo to the payer. */
-    onReady?: (() => void) | undefined
+    /** Runs once the wait knows its first block, such as to show the memo to the payer. */
+    onReady?: ((options: { fromBlock: bigint }) => void) | undefined
     /** The seconds to wait. */
     timeout: number
     token: `0x${string}`

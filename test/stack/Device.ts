@@ -58,7 +58,13 @@ export async function approve(options: approve.Options): Promise<approve.ReturnT
     upgrade = true,
     user,
   } = options
+  // A payment link shows Pay where the device page shows Approve and Deny.
+  const action = (() => {
+    if (options.link) return /^Pay\b/
+    return decision === 'approve' ? 'Approve' : 'Deny'
+  })()
   const url = (() => {
+    if (options.link) return options.link
     if (options.verificationUri) return options.verificationUri
     if (options.userCode)
       return `${TempoId.url}/device?code=${encodeURIComponent(options.userCode)}`
@@ -111,7 +117,7 @@ export async function approve(options: approve.Options): Promise<approve.ReturnT
       await hydrated(page)
       const outcome = await done()
       if (outcome !== undefined) return outcome
-      const state = await read(page)
+      const state = await read(page, { action })
 
       if (state === 'refused') {
         const text = await page.getByRole('alert').first().innerText()
@@ -176,18 +182,13 @@ export async function approve(options: approve.Options): Promise<approve.ReturnT
         await choice.first().click()
       } else if (state === 'decision') {
         if (decision === 'approve' && scopes) await keep(page, scopes)
-        await shot(decision === 'approve' ? 'approve' : 'deny')
-        const button = page.getByRole('button', {
-          exact: true,
-          name: decision === 'approve' ? 'Approve' : 'Deny',
-        })
+        await shot(options.link ? 'pay' : decision)
+        const button = page.getByRole('button', { exact: true, name: action })
         if (!(await button.isEnabled()))
           throw new Error(
-            `The device page keeps ${decision === 'approve' ? 'Approve' : 'Deny'} disabled, such as for scopes ${JSON.stringify(scopes)} that leave no requested scope checked. See ${steps.at(-1)}.`,
+            `The page keeps ${String(action)} disabled, such as for scopes ${JSON.stringify(scopes)} that leave no requested scope checked. See ${steps.at(-1)}.`,
           )
-        await page
-          .getByRole('button', { exact: true, name: decision === 'approve' ? 'Approve' : 'Deny' })
-          .click()
+        await button.click()
         decided = true
       }
       // Each action changes the page, so the next read waits for the new state.
@@ -213,6 +214,8 @@ export async function approve(options: approve.Options): Promise<approve.ReturnT
       })
 
     const status = await drive(url, async () => {
+      if (options.link && (await visible(page.getByRole('heading', { name: 'Payment sent' }))))
+        return 'paid' as const
       if (await visible(page.getByRole('heading', { name: 'Authorization successful' })))
         return 'approved' as const
       if (await visible(page.getByText('Denied. The device was not signed in.')))
@@ -260,6 +263,8 @@ export declare namespace approve {
     dir: string
     /** Whether Chromium runs without a window. @default true */
     headless?: boolean | undefined
+    /** A payment link on Tempo ID's `/pay` page, which the page pays in place of a device code. */
+    link?: string | undefined
     /**
      * The requested resource scopes that the user keeps checked. Defaults to every requested scope.
      */
@@ -283,7 +288,7 @@ export declare namespace approve {
 
   type ReturnType = {
     /** The outcome that the page showed. */
-    status: 'approved' | 'denied'
+    status: 'approved' | 'denied' | 'paid'
     /** The screenshot of each step, in order. */
     steps: readonly string[]
     /** The recording of the browser session. */
@@ -292,7 +297,7 @@ export declare namespace approve {
 }
 
 /** The state of the page, in the order that a device sign-in passes through them. */
-async function read(page: Page) {
+async function read(page: Page, options: { action: string | RegExp }) {
   if (await visible(code(page))) return 'code'
   if (
     (await visible(page.getByLabel('Email'))) &&
@@ -302,8 +307,8 @@ async function read(page: Page) {
   if (await visible(page.getByRole('button', { name: 'Create wallet' }))) return 'wallet'
   if (await visible(page.getByRole('heading', { name: 'Upgrade your wallet' }))) return 'upgrade'
   if (await visible(page.getByRole('list', { name: 'Accounts' }))) return 'account'
-  const approve = page.getByRole('button', { exact: true, name: 'Approve' })
-  if ((await visible(approve)) && (await approve.isEnabled())) return 'decision'
+  const decide = page.getByRole('button', { exact: true, name: options.action })
+  if ((await visible(decide)) && (await decide.isEnabled())) return 'decision'
   if (await visible(page.getByRole('alert'))) return 'refused'
   return 'busy'
 }

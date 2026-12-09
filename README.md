@@ -59,19 +59,20 @@ Each change approves a new access key on the device page. Tempo ID's connections
 
 ## Common Commands
 
-| Task                             | Command                                   |
-| -------------------------------- | ----------------------------------------- |
-| Show the account and access keys | `tempo wallet whoami`                     |
-| Send tokens                      | `tempo wallet send <amount> <token> <to>` |
-| Request a payment                | `tempo wallet receive <amount> --wait`    |
-| Swap tokens                      | `tempo wallet swap <amount> <in> <out>`   |
-| List payments                    | `tempo wallet activity --by service`      |
-| Check a transaction              | `tempo wallet tx status <hash>`           |
-| Manage payment sessions          | `tempo wallet sessions list`              |
-| Check the setup                  | `tempo wallet doctor --fix`               |
-| Make a paid HTTP request         | `tempo request <url>`                     |
+| Task                             | Command                                                               |
+| -------------------------------- | --------------------------------------------------------------------- |
+| Show the account and access keys | `tempo wallet whoami`                                                 |
+| Send tokens                      | `tempo wallet send <amount> <token> <to>`                             |
+| Request a payment                | `tempo wallet receive <amount> --wait`                                |
+| Wait again for a request's memo  | `tempo wallet receive <amount> --memo <memo> --wait --from-block <n>` |
+| Swap tokens                      | `tempo wallet swap <amount> <in> <out>`                               |
+| List payments                    | `tempo wallet activity --by service`                                  |
+| Check a transaction              | `tempo wallet tx status <hash>`                                       |
+| Manage payment sessions          | `tempo wallet sessions list`                                          |
+| Check the setup                  | `tempo wallet doctor --fix`                                           |
+| Make a paid HTTP request         | `tempo request <url>`                                                 |
 
-Preview a send or swap with `--dry-run`. A command that moves funds, revokes, or closes asks for confirmation in a terminal, and needs `--yes` elsewhere. If a payment reports `E_PAYMENT_OUTCOME_UNKNOWN`, check its status before a retry.
+`receive` also prints a link to Tempo ID's payment page, where the payer signs in and pays the request with its memo. Preview a send or swap with `--dry-run`. A command that moves funds, revokes, or closes asks for confirmation in a terminal, and needs `--yes` elsewhere. If a payment reports `E_PAYMENT_OUTCOME_UNKNOWN`, check its status before a retry.
 
 ## Payments
 

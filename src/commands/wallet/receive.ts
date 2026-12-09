@@ -7,9 +7,11 @@
 import { Cli, z } from 'incur'
 
 import * as Context from '../../internal/Context.ts'
+import * as Errors from '../../internal/Errors.ts'
 import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
 import * as Receive from '../../internal/Receive.ts'
+import * as TempoId from '../../internal/TempoId.ts'
 import * as Tokens from '../../internal/Tokens.ts'
 
 export default Cli.command({
@@ -26,9 +28,25 @@ export default Cli.command({
   examples: [
     { args: { amount: '10', token: 'USDC.e' }, options: { note: 'invoice 42' } },
     { args: { amount: '10', token: 'USDC.e' }, options: { timeout: 600, wait: true } },
+    {
+      args: { amount: '10', token: 'USDC.e' },
+      description: 'Wait again for a memo after a timeout',
+      options: { fromBlock: 1200, memo: '0x…', wait: true },
+    },
   ],
   mcp: { annotations: { idempotentHint: false, openWorldHint: true, readOnlyHint: true } },
   options: z.object({
+    fromBlock: z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('The first block that --wait reads, such as the block of an earlier wait'),
+    memo: z
+      .string()
+      .regex(/^0x[0-9a-fA-F]{64}$/)
+      .optional()
+      .describe('A memo of an earlier request, 0x and 64 hex characters, in place of a new one'),
     note: z.string().optional().describe('A note of up to 20 bytes at the start of the memo'),
     qr: z.boolean().default(false).describe('Draw a QR code of the address in the human output'),
     timeout: z.coerce.number().positive().default(300).describe('The seconds that --wait waits'),
@@ -39,6 +57,7 @@ export default Cli.command({
     amount: z.string(),
     from: z.string().nullable().describe('The payer. Only with --wait'),
     hash: z.string().nullable().describe('The transfer. Only with --wait'),
+    link: z.string().describe('A page on Tempo ID where the payer signs in and pays the request'),
     memo: z.string().describe('The bytes32 memo that the payer sends with the transfer'),
     network: z.string(),
     note: z.string().nullable(),
@@ -58,10 +77,23 @@ export default Cli.command({
       ? await Tokens.resolve(context.network, c.args.token)
       : await Tokens.primary(context.network)
     const amount = Tokens.parse(c.args.amount, token.decimals)
-    const memo = Receive.memo(c.options.note)
+    if (c.options.memo && c.options.note !== undefined)
+      throw Errors.usage('A --memo of an earlier request holds its note. Remove --note.')
+    const memo =
+      (c.options.memo?.toLowerCase() as `0x${string}` | undefined) ?? Receive.memo(c.options.note)
+    const formatted = Tokens.format(amount, token.decimals)
     const request = {
       address,
-      amount: Tokens.format(amount, token.decimals),
+      amount: formatted,
+      // Without a redirect, the page of a device-grant app shows the payment and stays open.
+      link: `${context.network.idUrl}/pay?${new URLSearchParams({
+        amount: formatted,
+        chain_id: String(context.network.chainId),
+        client_id: TempoId.clientId,
+        memo,
+        to: address,
+        token: token.address,
+      })}`,
       memo,
       network: context.network.name,
       note: c.options.note ?? null,
@@ -74,6 +106,7 @@ export default Cli.command({
     const show = (suffix = '') => {
       if (encode) Process.progress(encode(address, 'term'))
       Process.progress(`Send ${label} to ${address} with memo ${memo}.${suffix}`)
+      Process.progress(`Or pay on Tempo ID: ${request.link}`)
     }
 
     if (!c.options.wait) {
@@ -100,13 +133,34 @@ export default Cli.command({
       )
     }
 
+    let first: bigint | undefined
     const transfer = await Receive.wait(context.network, {
       account: address,
       amount,
+      fromBlock: c.options.fromBlock === undefined ? undefined : BigInt(c.options.fromBlock),
       memo,
-      onReady: () => show(` Waiting up to ${c.options.timeout} s.`),
+      onReady: ({ fromBlock }) => {
+        first = fromBlock
+        show(` Waiting up to ${c.options.timeout} s.`)
+      },
       timeout: c.options.timeout,
       token: token.address,
+    }).catch((error: unknown) => {
+      if (!(error instanceof Errors.CliError) || error.code !== 'E_POLL_TIMEOUT') throw error
+      // The request stays open, so a new wait from the same block finds a transfer that came late.
+      const command = `receive ${request.amount} ${token.address} --memo ${memo} --wait --from-block ${first}`
+      throw Errors.from(
+        'E_POLL_TIMEOUT',
+        `No transfer with the memo arrived within ${c.options.timeout} s. The payer can still send it. Run \`tempo wallet ${command}\` to wait again.`,
+        {
+          cta: [
+            {
+              command: Network.command(context.network, command),
+              description: 'Wait again for the memo',
+            },
+          ],
+        },
+      )
     })
     return c.ok(
       {
