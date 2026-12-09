@@ -54,14 +54,26 @@ describe('balance', () => {
     expect(address.json.balances).toEqual(symbol.json.balances)
   })
 
-  test('shows a zero balance of the primary token for a new account', async () => {
+  test('shows a zero balance of the primary token for a new account, also at a terminal', async () => {
     const empty = Env.home()
-    await Users.login({ args: ['--limit', '1:pathUSD'], fund: false, home: empty })
+    const user = await Users.login({ args: ['--limit', '1:pathUSD'], fund: false, home: empty })
     const run = await Cli.run(['wallet', 'balance'], { home: empty })
+    const tty = await Cli.run(['wallet', 'balance'], {
+      env: { NO_COLOR: '1' },
+      home: empty,
+      tty: true,
+    })
 
     expect(run.json.balances).toEqual([
       { amount: '0', symbol: 'pathUSD', token: '0x20c0000000000000000000000000000000000000' },
     ])
+    expect(tty.stdout.replace(user.account, '<account>')).toMatchInlineSnapshot(`
+      "Account  <account>
+      Network  local
+
+        0  pathUSD
+      "
+    `)
   })
 
   test('fails with E_USAGE for a token that the network does not list', async () => {

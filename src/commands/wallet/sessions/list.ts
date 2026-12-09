@@ -6,6 +6,7 @@
 import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
+import * as Render from '../../../internal/Render.ts'
 import * as Sessions from '../../../internal/Sessions.ts'
 
 export default Cli.command({
@@ -16,6 +17,27 @@ export default Cli.command({
     sessions: z.array(Sessions.schema.item),
     total: z.number(),
   }),
+  render(data) {
+    if (!data.sessions.length) return Render.paint('dim', `No payment sessions on ${data.network}.`)
+    const colors = {
+      active: 'green',
+      closing: 'yellow',
+      finalizable: 'cyan',
+      finalized: 'dim',
+    } as const
+    return Render.table({
+      columns: ['SERVICE', 'STATE', 'SPENT', 'DEPOSIT', 'LAST USED', 'CHANNEL'],
+      right: [2, 3],
+      rows: data.sessions.map((session) => [
+        session.origin || null,
+        Render.paint(colors[session.status], session.status),
+        session.spent,
+        Render.amount(session.deposit, session.symbol),
+        Render.date(session.lastUsedAt),
+        Render.paint('dim', session.channelId),
+      ]),
+    })
+  },
   async run(c) {
     const context = Context.from(c)
     await Sessions.importLegacy(context.env)

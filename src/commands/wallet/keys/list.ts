@@ -10,6 +10,7 @@ import * as Context from '../../../internal/Context.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Output from '../../../internal/Output.ts'
 import * as RemotePayer from '../../../internal/RemotePayer.ts'
+import * as Render from '../../../internal/Render.ts'
 import * as Rpc from '../../../internal/Rpc.ts'
 import * as Tokens from '../../../internal/Tokens.ts'
 
@@ -60,6 +61,43 @@ export default Cli.command({
       .nullable()
       .describe('The address that pays on EVM chains, or null before the first EVM payment'),
   }),
+  render(data) {
+    const state = (key: (typeof data.keys)[number]) => {
+      if (key.revoked) return Render.paint('red', 'revoked')
+      if (key.expired) return Render.paint('yellow', 'expired')
+      if (key.revoked === null) return Render.paint('dim', 'unknown')
+      if (key.published === false) return 'unused'
+      return Render.paint('green', 'active')
+    }
+    const lines = [
+      data.keys.length
+        ? Render.table({
+            columns: ['NAME', 'KIND', 'STATE', 'EXPIRES', 'LIMITS', 'ADDRESS'],
+            rows: data.keys.map((key) => [
+              Render.paint('bold', key.name),
+              key.kind,
+              state(key),
+              Render.date(key.expiresAt),
+              key.limits
+                .map((limit) => {
+                  const left = limit.remaining === null ? '' : ` (${limit.remaining} left)`
+                  return `${Render.amount(limit.limit, limit.symbol)}${left}`
+                })
+                .join(', ') || null,
+              Render.paint('dim', key.address),
+            ]),
+          })
+        : Render.paint('dim', `No access keys on ${data.network}.`),
+    ]
+    if (data.others.length)
+      lines.push(
+        '',
+        `${data.others.length} more live access ${data.others.length === 1 ? 'key' : 'keys'} on Tempo ID that this machine does not hold.`,
+      )
+    if (data.remotePayer)
+      lines.push('', `${Render.paint('dim', 'Remote payer')}  ${data.remotePayer}`)
+    return lines.join('\n')
+  },
   async run(c) {
     const context = Context.from(c)
     const session = await Context.session(context)

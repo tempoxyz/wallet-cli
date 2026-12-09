@@ -80,6 +80,31 @@ describe('doctor', () => {
     `)
   })
 
+  test('renders a list of checks for a person at a terminal', async () => {
+    const home = Env.home()
+    const run = await Cli.run(['wallet', 'doctor'], { env: { NO_COLOR: '1' }, home, tty: true })
+
+    expect(run.exitCode).toBe(1)
+    // Each Vitest worker has its own node, at its own path.
+    const stdout = run.stdout.replaceAll(home, '<home>').replace(/http:\/\/\S+\/\d+ /, '<rpc> ')
+    expect(stdout).toMatchInlineSnapshot(`
+      "✓ config    No config file. Every setting has its default.
+      ✓ rpc       The node at <rpc> serves local (chain 1337).
+      ✓ clock     The local clock agrees with the latest block within 30 seconds.
+      ✓ tempo-id  Tempo ID at http://localhost:18547 answers.
+      ✓ store     No store at <home>/id/store.local.json yet. Login creates it.
+      ✗ session   No user is logged in. Run \`tempo wallet login\` to log in.
+      ✓ legacy    No files of the earlier CLI.
+      ✓ sessions  No session waits to be finalized.
+
+      1 of 8 checks failed on local.
+
+      Suggested command:
+        tempo wallet login  # Fix a fault
+      "
+    `)
+  })
+
   test('passes every check for a logged-in user, and reports the login key', async () => {
     const home = Env.home()
     await Users.login({ fund: false, home, name: 'laptop' })

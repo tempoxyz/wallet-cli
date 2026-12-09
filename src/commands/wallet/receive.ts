@@ -11,6 +11,7 @@ import * as Errors from '../../internal/Errors.ts'
 import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
 import * as Receive from '../../internal/Receive.ts'
+import * as Render from '../../internal/Render.ts'
 import * as TempoId from '../../internal/TempoId.ts'
 import * as Tokens from '../../internal/Tokens.ts'
 
@@ -70,6 +71,28 @@ export default Cli.command({
     token: z.string(),
     url: z.string().nullable().describe("The transfer's page on the explorer"),
   }),
+  render(data) {
+    const label = Render.amount(data.amount, data.symbol ?? data.token)
+    if (data.status === 'received')
+      return [
+        Render.paint(
+          'green',
+          `Received ${Render.amount(data.received ?? data.amount, data.symbol ?? data.token)}.`,
+        ),
+        '',
+        Render.fields([
+          ['From', data.from],
+          ['To', data.address],
+          ['Memo', data.memo],
+          ['Note', data.note],
+          ['Network', data.network],
+          ['Transaction', data.url ?? data.hash],
+        ]),
+      ].join('\n')
+    // stderr already shows the address, the memo, and the pay link.
+    const note = data.note ? ` Note: ${data.note}.` : ''
+    return Render.paint('dim', `The request for ${label} is open on ${data.network}.${note}`)
+  },
   async run(c) {
     const context = Context.from(c)
     const address = Context.account(await Context.session(context))

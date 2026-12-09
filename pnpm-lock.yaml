@@ -16,8 +16,8 @@ catalogs:
       specifier: 1.4.4
       version: 1.4.4
     incur:
-      specifier: 0.11.0
-      version: 0.11.0
+      specifier: 0.12.1
+      version: 0.12.1
     machine-fetch:
       specifier: 0.6.0
       version: 0.6.0
@@ -70,7 +70,7 @@ importers:
         version: 1.30.20261209012151(mppx@0.22.8)(typescript@7.0.2)(viem@2.58.10)(zod@4.6.7)
       incur:
         specifier: 'catalog:'
-        version: 0.11.0
+        version: 0.12.1
       machine-fetch:
         specifier: 'catalog:'
         version: 0.6.0(mppx@0.22.8)(viem@2.58.10)
@@ -1538,8 +1538,8 @@ packages:
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
-  incur@0.11.0:
-    resolution: {integrity: sha512-AGGhE0eeFtGHLLNMVyuSymylZIgc1gi3+aRPqQd6zZCsFyvmpxKtvUBNPbxLP98wiWh6FKHve32ezzwlMt7j6g==}
+  incur@0.12.1:
+    resolution: {integrity: sha512-y5atxNsiBf2nSBbz2GLtdcn0KZ9fOXQjhepCy+/IAvYpPc6e55ZaQdpWpI9Do2sYUczsAq+RQ8+8NJFrIlT4JA==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -3320,7 +3320,7 @@ snapshots:
 
   ieee754@1.2.1: {}
 
-  incur@0.11.0:
+  incur@0.12.1:
     dependencies:
       '@cfworker/json-schema': 4.1.8
       '@modelcontextprotocol/server': 2.4.0

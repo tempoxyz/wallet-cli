@@ -105,6 +105,8 @@ describe('activity', () => {
       {
         amount: '3',
         counterparty: payer.address.toLowerCase(),
+        currency: 'USD',
+        destination: null,
         direction: 'in',
         hash: hashes.in,
         id: expect.stringMatching(new RegExp(`^${hashes.in}-\\d+$`)),
@@ -140,6 +142,31 @@ describe('activity', () => {
       }),
     ])
   }, 180_000)
+
+  test('renders a table for a person at a terminal, with signed amounts', async () => {
+    const run = await Cli.run(['wallet', 'activity', '--type', 'transfer'], {
+      env: { NO_COLOR: '1' },
+      home,
+      tty: true,
+    })
+    const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`.toLowerCase()
+
+    expect(run.exitCode).toBe(0)
+    // The times are relative to now, so only the content of each row is stable.
+    expect(
+      run.stdout
+        .replace(/just now|\d+ min ago/g, '<time>')
+        .replaceAll(short(payer.address), '<payer>')
+        .replaceAll(short(recipient.address), '<recipient>')
+        .replace(/ {2,}/g, '  '),
+    ).toMatchInlineSnapshot(`
+      "TIME  DESCRIPTION  FROM / TO  KEY  AMOUNT
+      <time>  Received pathUSD  <payer>  -  +$3
+      <time>  Paid MPP Service  <recipient>  laptop  -$2
+      <time>  Sent pathUSD  <recipient>  laptop  -$1
+      "
+    `)
+  })
 
   test('without --type, also lists the faucet mints and the access key registration', async () => {
     // The API caches a page for a few seconds, and can serve it before it classifies every item.

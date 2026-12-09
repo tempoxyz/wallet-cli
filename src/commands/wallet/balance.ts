@@ -8,6 +8,7 @@ import { Cli, z } from 'incur'
 
 import * as Context from '../../internal/Context.ts'
 import * as Errors from '../../internal/Errors.ts'
+import * as Render from '../../internal/Render.ts'
 import * as Rpc from '../../internal/Rpc.ts'
 import * as Tokens from '../../internal/Tokens.ts'
 
@@ -31,6 +32,21 @@ export default Cli.command({
     ),
     network: z.string(),
   }),
+  render(data) {
+    const amounts = Render.align(data.balances.map((balance) => balance.amount))
+    const lines = data.balances.map((balance, index) => {
+      const line = `  ${amounts[index]}  ${balance.symbol ?? balance.token}`
+      return Number(balance.amount) === 0 ? Render.paint('dim', line) : line
+    })
+    return [
+      Render.fields([
+        ['Account', data.account],
+        ['Network', data.network],
+      ]),
+      '',
+      ...(lines.length ? lines : [Render.paint('dim', '  No balances')]),
+    ].join('\n')
+  },
   async run(c) {
     const context = Context.from(c)
     const account = Context.account(await Context.session(context))

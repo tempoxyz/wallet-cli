@@ -10,6 +10,7 @@ import * as Context from '../../internal/Context.ts'
 import * as Login from '../../internal/Login.ts'
 import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
+import * as Render from '../../internal/Render.ts'
 import * as Swap from '../../internal/Swap.ts'
 
 export default Cli.command({
@@ -76,6 +77,39 @@ export default Cli.command({
     tokenOutSymbol: z.string().nullable(),
     url: z.string().nullable().describe("The transaction's page on the explorer"),
   }),
+  render(data) {
+    const pay = Render.amount(data.amountIn, data.tokenInSymbol ?? data.tokenIn)
+    const get = Render.amount(data.amountOut, data.tokenOutSymbol ?? data.tokenOut)
+    const headline = (() => {
+      if (data.status === 'dry_run') return `Dry run: ${pay} for ${get}. Nothing was signed.`
+      if (data.status === 'reverted')
+        return Render.paint('red', `The swap of ${pay} for ${get} reverted.`)
+      return Render.paint('green', `Swapped ${pay} for ${get}.`)
+    })()
+    return [
+      headline,
+      '',
+      Render.fields([
+        data.mode === 'exact_in'
+          ? [
+              'Receives at least',
+              Render.amount(data.minAmountOut, data.tokenOutSymbol ?? data.tokenOut),
+            ]
+          : ['Spends at most', Render.amount(data.maxAmountIn, data.tokenInSymbol ?? data.tokenIn)],
+        ['Slippage', `${data.slippageBps / 100}%`],
+        [
+          'Fee token',
+          (() => {
+            if (data.feeToken === data.tokenIn) return data.tokenInSymbol ?? data.feeToken
+            if (data.feeToken === data.tokenOut) return data.tokenOutSymbol ?? data.feeToken
+            return data.feeToken
+          })(),
+        ],
+        ['Network', data.network],
+        ['Transaction', data.url ?? data.hash],
+      ]),
+    ].join('\n')
+  },
   async run(c) {
     const context = Context.from(c, { onCode: Login.onCode({ browser: false }) })
     const account = Context.account(await Context.session(context))

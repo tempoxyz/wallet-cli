@@ -2,7 +2,7 @@ catalog:
   '@types/node': 26.5.1
   accounts: 1.30.20261209012151
   bun: 1.4.4
-  incur: 0.11.0
+  incur: 0.12.1
   machine-fetch: 0.6.0
   mppx: 0.22.8
   ox: 1.9.3
@@ -38,7 +38,9 @@ overrides:
 trustPolicy: no-downgrade
 
 # `accounts` publishes each commit of its main branch, and the CLI tracks Tempo ID's current SDK.
+# incur, mppx, and viem ship the CLI's own features, so the CLI adopts them on release.
 minimumReleaseAgeExclude:
   - accounts
+  - incur
   - mppx
   - viem

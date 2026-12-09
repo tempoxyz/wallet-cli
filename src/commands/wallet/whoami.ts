@@ -11,6 +11,7 @@ import * as Context from '../../internal/Context.ts'
 import * as Keys from '../../internal/Keys.ts'
 import * as Output from '../../internal/Output.ts'
 import * as RemotePayer from '../../internal/RemotePayer.ts'
+import * as Render from '../../internal/Render.ts'
 import * as Rpc from '../../internal/Rpc.ts'
 import * as Tokens from '../../internal/Tokens.ts'
 
@@ -52,6 +53,41 @@ export default Cli.command({
       .nullable()
       .describe('The account that pays on EVM chains, or null before the first EVM payment'),
   }),
+  render(data) {
+    const { key, remotePayer } = data
+    const amounts = Render.align(data.balances.map((balance) => balance.amount))
+    const limits = key?.limits.map((limit) => {
+      const period = limit.period ? ` per ${limit.period}` : ''
+      const left = limit.remaining === null ? '' : `, ${limit.remaining} left`
+      return `${Render.amount(limit.limit, limit.symbol)}${period}${left}`
+    })
+    const expires = Render.date(key?.expiresAt)
+    const payer = remotePayer?.balances
+      .map((balance) => `${balance.network} ${balance.amount ?? '?'} USDC`)
+      .join(', ')
+    return [
+      Render.fields([
+        ['Email', data.email],
+        ['Account', data.account],
+        ['Network', data.network],
+        [
+          'Access key',
+          key ? `${Render.paint('bold', key.name)}  ${Render.paint('dim', key.address)}` : 'none',
+        ],
+        ['Expires', expires],
+        ...(limits ?? []).map((limit, index) => [index ? '' : 'Limits', limit] as const),
+        ['Stored', `${data.keys} named access ${data.keys === 1 ? 'key' : 'keys'}`],
+        ['Remote payer', remotePayer ? `${remotePayer.address}${payer ? `  ${payer}` : ''}` : null],
+        ['Ready', data.ready ? Render.paint('green', 'yes') : Render.paint('yellow', 'no')],
+      ]),
+      '',
+      ...(data.balances.length
+        ? data.balances.map(
+            (balance, index) => `  ${amounts[index]}  ${balance.symbol ?? balance.token}`,
+          )
+        : [Render.paint('dim', '  No balances')]),
+    ].join('\n')
+  },
   async run(c) {
     const context = Context.from(c)
     const session = await Context.session(context)

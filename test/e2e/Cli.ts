@@ -47,14 +47,18 @@ export type Running = {
 export function start(args: readonly string[], options: start.Options): Running {
   const [binary, ...rest] = args
   if (binary !== 'wallet' && binary !== 'request') throw new Error(`Unknown binary ${binary}.`)
-  const argv = [...rest, ...(options.human ? [] : ['--format', 'json'])]
+  const argv = [...rest, ...(options.human || options.tty ? [] : ['--format', 'json'])]
   const compiled =
     binary === 'wallet' ? process.env.TEMPO_WALLET_BIN : process.env.TEMPO_REQUEST_BIN
   const command = compiled ?? process.execPath
   const prefix = compiled ? [] : [Path.join(Env.root, 'src', 'bin', `${binary}.ts`)]
 
   const started = performance.now()
-  const child = ChildProcess.spawn(command, [...prefix, ...argv], {
+  // `script` gives the CLI a pseudo-terminal, so incur renders the output for a person.
+  const spawned = options.tty
+    ? ['script', ['-qefc', [command, ...prefix, ...argv].map(quote).join(' '), '/dev/null']]
+    : [command, [...prefix, ...argv]]
+  const child = ChildProcess.spawn(spawned[0] as string, spawned[1] as string[], {
     cwd: options.cwd ?? Env.root,
     env: Env.cli(options.home, options.env),
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -77,7 +81,8 @@ export function start(args: readonly string[], options: start.Options): Running 
     }
   }
   child.stdout.on('data', (data: Buffer) => {
-    stdout += data.toString()
+    // A pseudo-terminal ends lines with CRLF, and merges stderr into stdout.
+    stdout += options.tty ? data.toString().replaceAll('\r\n', '\n') : data.toString()
     chunks.push({ data: data.toString(), stream: 'stdout', t: performance.now() - started })
     check()
   })
@@ -144,6 +149,8 @@ export declare namespace start {
     human?: boolean | undefined
     /** Text for stdin, which then closes. */
     input?: string | undefined
+    /** Runs in a pseudo-terminal, as a person does, which implies `human`. Needs util-linux `script`. */
+    tty?: boolean | undefined
   }
 }
 
@@ -161,4 +168,9 @@ function parse(text: string) {
   } catch {
     return undefined
   }
+}
+
+/** Quotes `arg` for the shell that `script` starts. */
+function quote(arg: string) {
+  return `'${arg.replaceAll("'", `'\\''`)}'`
 }

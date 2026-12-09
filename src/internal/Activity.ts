@@ -16,6 +16,10 @@ export type Item = {
   amount: string | null
   /** The other side of a transfer: the recipient of an outgoing one, the sender of an incoming one. */
   counterparty: string | null
+  /** The currency that the token tracks, such as `USD`. Absent for a token without one. */
+  currency: string | null
+  /** What a swap returned. Absent for other items. */
+  destination: { amount: string; symbol: string | null; token: string } | null
   /** `in` for funds that the account received, `out` for funds that it sent. */
   direction: 'in' | 'out'
   /** The transaction's hash. */
@@ -64,8 +68,12 @@ type Entry = {
     recipient?: string | undefined
     sender?: string | undefined
     signer?: string | undefined
+    destinationAmount?: { baseUnits: string; decimals: number } | undefined
+    destinationToken?: { address: string; symbol?: string | undefined } | undefined
     sourceAmount?: { baseUnits: string; decimals: number } | undefined
-    sourceToken?: { address: string; symbol?: string | undefined } | undefined
+    sourceToken?:
+      | { address: string; currency?: string | undefined; symbol?: string | undefined }
+      | undefined
   }
   id: string
   perspective: 'incoming' | 'outgoing'
@@ -242,9 +250,19 @@ function toItem(entry: Entry, names: Map<string, string>): Item {
   const direction = data.direction ?? (entry.perspective === 'outgoing' ? 'out' : 'in')
   const signer = data.signer ?? null
   const amount = data.sourceAmount
+  const { destinationAmount, destinationToken } = data
   return {
     amount: amount ? Tokens.format(BigInt(amount.baseUnits), amount.decimals) : null,
     counterparty: (direction === 'out' ? data.recipient : data.sender) ?? null,
+    currency: data.sourceToken?.currency ?? null,
+    destination:
+      destinationAmount && destinationToken
+        ? {
+            amount: Tokens.format(BigInt(destinationAmount.baseUnits), destinationAmount.decimals),
+            symbol: destinationToken.symbol ?? null,
+            token: destinationToken.address,
+          }
+        : null,
     direction,
     hash: entry.transactionHash,
     id: entry.id,

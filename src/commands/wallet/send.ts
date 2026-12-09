@@ -10,6 +10,7 @@ import * as Context from '../../internal/Context.ts'
 import * as Login from '../../internal/Login.ts'
 import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
+import * as Render from '../../internal/Render.ts'
 import * as Tokens from '../../internal/Tokens.ts'
 import * as Transfer from '../../internal/Transfer.ts'
 
@@ -90,6 +91,40 @@ export default Cli.command({
     token: z.string(),
     url: z.string().nullable().describe("The transaction's page on the explorer"),
   }),
+  render(data) {
+    const label = Render.amount(data.amount, data.symbol ?? data.token)
+    const headline = (() => {
+      if (data.status === 'dry_run')
+        return data.sufficient === false
+          ? Render.paint('yellow', `Dry run: the balance does not cover ${label} and the fee.`)
+          : `Dry run: ${label} to ${data.to}. Nothing was signed.`
+      if (data.status === 'reverted')
+        return Render.paint('red', `The transfer of ${label} reverted.`)
+      if (data.status === 'pending')
+        return Render.paint('yellow', `Sent ${label}. The transfer is pending.`)
+      return Render.paint(
+        'green',
+        `Sent ${label}${data.idempotentReplay ? ' before. Nothing was sent now' : ''}.`,
+      )
+    })()
+    return [
+      headline,
+      '',
+      Render.fields([
+        ['From', data.from],
+        ['To', data.to],
+        ['Memo', data.memo],
+        ['Balance', data.balance && Render.amount(data.balance, data.symbol)],
+        [
+          'Fee',
+          data.fee &&
+            Render.amount(data.fee, data.feeToken === data.token ? data.symbol : data.feeToken),
+        ],
+        ['Network', data.network],
+        ['Transaction', data.url ?? data.hash],
+      ]),
+    ].join('\n')
+  },
   async run(c) {
     const context = Context.from(c, { onCode: Login.onCode({ browser: false }) })
     const to = Transfer.recipient(c.args.to)

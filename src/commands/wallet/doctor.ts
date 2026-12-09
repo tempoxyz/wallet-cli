@@ -10,6 +10,7 @@ import * as Config from '../../internal/Config.ts'
 import * as Context from '../../internal/Context.ts'
 import * as Doctor from '../../internal/Doctor.ts'
 import * as Globals from '../../internal/Globals.ts'
+import * as Render from '../../internal/Render.ts'
 
 export default Cli.command({
   description:
@@ -51,6 +52,28 @@ export default Cli.command({
     network: z.string(),
     ok: z.boolean().describe('Whether no check failed'),
   }),
+  render(data) {
+    const width = Math.max(0, ...data.checks.map((check) => check.name.length))
+    const marks = {
+      fail: Render.paint('red', '✗'),
+      ok: Render.paint('green', '✓'),
+      warn: Render.paint('yellow', '!'),
+    }
+    const failed = data.checks.filter((check) => check.status === 'fail').length
+    return [
+      ...data.checks.map((check) => {
+        const fixed = check.fixed ? Render.paint('green', ' (fixed)') : ''
+        return `${marks[check.status]} ${check.name.padEnd(width)}  ${check.message}${fixed}`
+      }),
+      '',
+      data.ok
+        ? Render.paint('green', `Every check passed on ${data.network}.`)
+        : Render.paint(
+            'red',
+            `${failed} of ${data.checks.length} checks failed on ${data.network}.`,
+          ),
+    ].join('\n')
+  },
   async run(c) {
     // An invalid config file is one of the faults to report, so the network ignores it then.
     const config = (() => {
