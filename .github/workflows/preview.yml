@@ -1,6 +1,6 @@
 name: Preview
 
-# Every commit on main replaces the `preview` prerelease with its binaries, so the download URLs
+# Every commit on main updates the `preview` prerelease with its binaries, so the download URLs
 # stay the same: https://github.com/tempoxyz/wallet-cli/releases/download/preview/<binary>.
 # Pull requests build no preview.
 on:
@@ -8,7 +8,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Each run replaces the release, so runs queue and the newest commit publishes last.
+# Each run updates the release, so runs queue and the newest commit publishes last.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -76,6 +76,8 @@ jobs:
 
   publish:
     name: Publish preview
+    # A manual run on another branch builds, but publishes nothing.
+    if: github.ref == 'refs/heads/main'
     needs: [build]
     permissions:
       contents: write
@@ -92,14 +94,19 @@ jobs:
           pattern: preview-*
 
       # The prerelease never becomes the latest release, so the `tempo` launcher keeps installing
-      # the tagged releases.
-      - name: Replace the preview release
+      # the tagged releases. It changes in place, so a failed step leaves its URLs working.
+      - name: Update the preview release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # A rerun of an older commit must not roll the preview back.
+          HEAD=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ "$HEAD" != "$GITHUB_SHA" ]; then
+            echo "main is at ${HEAD} now, so ${GITHUB_SHA} publishes nothing."
+            exit 0
+          fi
           SHORT="${GITHUB_SHA::7}"
-          gh release delete preview --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
           cat > notes.md <<EOF
           A preview of \`main\` at ${GITHUB_SHA}. It is not a release, and the next commit on main replaces it.
 
@@ -113,12 +120,20 @@ jobs:
 
           Set \`TEMPO_HOME\` to another folder, such as \`~/.tempo-preview\`, to keep the preview's session and access keys apart.
           EOF
-          gh release create preview artifacts/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --prerelease \
-            --latest=false \
-            --title "Preview (${SHORT})" \
-            --notes-file notes.md
+          if gh release view preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/preview" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload preview artifacts/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit preview --repo "$GITHUB_REPOSITORY" \
+              --title "Preview (${SHORT})" --notes-file notes.md --prerelease --latest=false
+          else
+            gh release create preview artifacts/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --latest=false \
+              --title "Preview (${SHORT})" \
+              --notes-file notes.md
+          fi
 
 permissions: {}
