@@ -49,6 +49,18 @@ describe('tx status', () => {
     })
   })
 
+  test('names no credential of the RPC URL when the node fails', async () => {
+    const run = await Cli.run(['wallet', 'tx', 'status', `0x${'0'.repeat(63)}1`], {
+      env: { TEMPO_RPC_URL: 'http://127.0.0.1:9/v2/abcdefghijklmnopqrstuvwxyz012345?key=hunter2' },
+      home: Env.home(),
+    })
+
+    expect(run.exitCode).not.toBe(0)
+    expect(run.json).toMatchObject({ code: 'E_NETWORK' })
+    expect(run.stdout + run.stderr).not.toMatch(/hunter2|abcdefghijklmnopqrstuvwxyz012345/)
+    expect(run.json.message).toContain('http://127.0.0.1:9/v2/***?key=***')
+  })
+
   test('fails with E_USAGE for a value that is no hash', async () => {
     const run = await Cli.run(['wallet', 'tx', 'status', '0x1234'], { home: Env.home() })
 

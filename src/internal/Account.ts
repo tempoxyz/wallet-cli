@@ -84,6 +84,6 @@ async function normalize(error: unknown) {
       'The upgrade needs the passkey of the account, which signs only on a Tempo ID page in a browser.',
   }
   const message = error.reason ? reasons[error.reason] : undefined
-  if (message) return Errors.usage(message, { cause: error })
+  if (message) return Errors.usage(message)
   return Errors.normalize(error)
 }

@@ -64,7 +64,6 @@ export async function faucet(network: Network.Network, options: { account: `0x${
         'E_NETWORK',
         `The faucet of ${network.name} did not fund the account: ${message}`,
         {
-          cause: error,
           retryable: true,
         },
       )

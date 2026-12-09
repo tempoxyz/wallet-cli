@@ -73,7 +73,6 @@ export class CliError extends incur_Errors.IncurError {
   constructor(options: CliError.Options) {
     const code = codes[options.code]
     super({
-      ...(options.cause instanceof Error ? { cause: options.cause } : {}),
       code: options.code,
       ...(options.cta?.length ? { cta: { commands: [...options.cta] } } : {}),
       exitCode: code.exitCode,
@@ -86,8 +85,6 @@ export class CliError extends incur_Errors.IncurError {
 
 export declare namespace CliError {
   type Options = {
-    /** The error that caused it. Its message must hold no secret. */
-    cause?: unknown
     /** The error code. */
     code: Code
     /** The commands that fix the fault. */
@@ -107,8 +104,18 @@ export function from(
   message: string,
   options: Omit<CliError.Options, 'code' | 'message'> = {},
 ) {
-  // A message can quote a server, so it carries no terminal control sequence.
-  return new CliError({ ...options, code, message: sanitize(message) })
+  // A message can quote a server, so it carries no terminal control sequence. It can also quote an
+  // RPC error, which names the RPC URL, so each URL loses its credentials. The error keeps no
+  // cause, since incur would print the cause's message as it is.
+  return new CliError({
+    ...options,
+    code,
+    message: sanitize(message).replace(/https?:\/\/[^\s"'`<>()]*[^\s"'`<>().,:;!?]/g, (url) => {
+      // Keep the URL as written unless it holds a credential, since parsing adds a trailing slash.
+      const redacted = redact(url)
+      return redacted === URL.parse(url)?.toString() ? url : redacted
+    }),
+  })
 }
 
 /**
@@ -187,7 +194,6 @@ export async function normalize(error: unknown): Promise<CliError> {
     )
   )
     return from('E_NETWORK', `${message}. Check the network connection and the RPC URL.`)
-  // No cause: incur adds the cause's message, which holds the URL unredacted.
   return from('E_RUNTIME', message)
 }
 

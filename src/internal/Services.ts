@@ -135,9 +135,6 @@ async function fetchText(target: string) {
     throw Errors.from(
       'E_NETWORK',
       `Cannot fetch the service directory at ${target}: ${(error as Error).message}.`,
-      {
-        cause: error,
-      },
     )
   })
   if (!response.ok)

@@ -70,7 +70,6 @@ async function wallet(error: Errors.CliError) {
   const commands = (error as { cta?: { commands?: Errors.Cta[] } }).cta?.commands
   if (!commands?.length) return error
   return Errors.from(error.code as Errors.Code, error.message, {
-    cause: error.cause,
     cta: commands.map((cta) => {
       const command = typeof cta === 'string' ? cta : cta.command
       const full = command.startsWith('tempo ') ? command : `tempo wallet ${command}`
