@@ -458,21 +458,15 @@ async function sources(
   client: Client,
   options: { env: NodeJS.ProcessEnv; network: Network.Network; owner: `0x${string}` },
 ) {
-  const [{ erc20Abi }, { readContract }, Chains] = await Promise.all([
-    import('viem'),
-    import('viem/actions'),
-    import('./Chains.ts'),
-  ])
+  const [{ Actions }, Chains] = await Promise.all([import('viem/tempo'), import('./Chains.ts')])
   const assets = await Chains.sources(options.env, { chainId: options.network.chainId })
   return Promise.all(
     assets.map(async (asset) => ({
       asset,
-      balance: await readContract(client, {
-        abi: erc20Abi,
-        address: asset,
-        args: [options.owner],
-        functionName: 'balanceOf',
-      }).catch(() => 0n),
+      balance: await Actions.token
+        .getBalance(client as never, { account: options.owner, token: asset })
+        .then((balance) => balance.amount)
+        .catch(() => 0n),
     })),
   )
 }
