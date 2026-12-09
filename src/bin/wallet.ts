@@ -85,7 +85,12 @@ async function serve(argv: readonly string[]) {
     })
     const key = (parsed as { key?: unknown }).key
     const pinned = (typeof key === 'string' ? key : undefined) ?? process.env.TEMPO_ACCESS_KEY
-    if (pinned) process.env[Globals.pinnedVariable] = pinned
+    const network = (parsed as { network?: unknown }).network
+    if (pinned) {
+      process.env[Globals.pinnedVariable] = pinned
+      process.env[Globals.pinnedNetworkVariable] =
+        (typeof network === 'string' ? network : undefined) ?? process.env.TEMPO_NETWORK ?? ''
+    }
   }
   const directory = new URL('../commands/wallet/', import.meta.url)
 

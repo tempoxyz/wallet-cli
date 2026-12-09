@@ -98,6 +98,16 @@ describe('mcp server', () => {
 
       await server.waitFor(/This MCP server signs only with the access key \\"mcp\\"/)
       send({
+        id: 5,
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: {
+          arguments: { arguments: { network: 'testnet' }, name: 'whoami' },
+          name: 'call_read_tool',
+        },
+      })
+      await server.waitFor(/This MCP server signs only on local[^\n]*"id":5/)
+      send({
         id: 3,
         jsonrpc: '2.0',
         method: 'tools/call',

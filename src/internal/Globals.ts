@@ -22,6 +22,9 @@ export const schema = z.object({
 /** The variable that holds the access key name of an MCP server, which no tool call can change. */
 export const pinnedVariable = 'TEMPO_WALLET_MCP_KEY'
 
+/** The variable that holds the network of a pinned MCP server. Empty when the server names none. */
+export const pinnedNetworkVariable = 'TEMPO_WALLET_MCP_NETWORK'
+
 /** The single-letter aliases of the global options. */
 export const alias = { key: 'k', network: 'n' } as const
 
@@ -40,6 +43,12 @@ export function read(context: { globals?: unknown }): Globals {
   if (pinned && globals.key !== undefined && globals.key !== pinned)
     throw Errors.usage(
       `This MCP server signs only with the access key "${pinned}". Omit the key argument, or register another server with \`tempo wallet --key ${globals.key} mcp add\`.`,
+    )
+  // Each network has its own store, so another network can hold another access key of that name.
+  const network = process.env[pinnedNetworkVariable]
+  if (pinned && globals.network !== undefined && globals.network !== network)
+    throw Errors.usage(
+      `This MCP server signs only on ${network || 'its default network'}. Omit the network argument, or register another server with \`tempo wallet --network ${globals.network} mcp add\`.`,
     )
   return globals
 }
