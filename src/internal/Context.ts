@@ -10,6 +10,7 @@ import type * as Config from './Config.ts'
 import * as Errors from './Errors.ts'
 import * as Globals from './Globals.ts'
 import * as Keys from './Keys.ts'
+import * as Legacy from './Legacy.ts'
 import * as Network from './Network.ts'
 import * as TempoId from './TempoId.ts'
 
@@ -57,7 +58,8 @@ export type Session = NonNullable<Awaited<ReturnType<TempoId.Instance['session']
 export type Context = ReturnType<typeof from>
 
 /**
- * Returns the session, which holds the login key.
+ * Returns the session, which holds the login key. The first call with a session copies the access
+ * keys of the earlier CLI's store for the session's account into the named access keys.
  *
  * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED`, without a session.
  */
@@ -71,6 +73,11 @@ export async function session(context: Context) {
     throw await Errors.normalize(error)
   })
   if (!session) throw Errors.notAuthenticated()
+  await Legacy.importKeys(accounts.config.store as Parameters<typeof Legacy.importKeys>[0], {
+    account: account(session),
+    chainId: context.network.chainId,
+    env: context.env,
+  }).catch(() => undefined)
   return session
 }
 
@@ -117,7 +124,7 @@ export async function signer(context: Context) {
   }
 
   const entry = await Keys.get(store, { name })
-  if (entry.kind !== 'local' || !entry.privateKey)
+  if (entry.kind !== 'local' || !(entry.privateKey || entry.jwk))
     throw Errors.usage(
       `The access key "${name}" signs elsewhere: this machine holds only its public key. Run the command where its private key lives.`,
     )
@@ -143,9 +150,29 @@ export async function signer(context: Context) {
         account: entry.account,
         chainId: entry.chainId,
         keyAuthorization: entry.keyAuthorization,
-        privateKey: entry.privateKey,
+        ...(entry.jwk ? { keyPair: await keyPair(entry.jwk) } : { privateKey: entry.privateKey }),
       },
     } as never,
     name: entry.name,
   }
+}
+
+/**
+ * Returns the WebCrypto key pair of the P-256 private key `jwk`, which signs as the SDK's key pair
+ * of a browser does. The private key imports as non-extractable.
+ */
+async function keyPair(jwk: JsonWebKey) {
+  const { Base64, Hex } = await import('ox')
+  const privateKey = await globalThis.crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign'],
+  )
+  const coordinate = (value: string | undefined) =>
+    Hex.toBigInt(Hex.fromBytes(Base64.toBytes(value ?? '')))
+  // Viem's ox holds the coordinates of a public key as bigints.
+  const publicKey = { prefix: 4, x: coordinate(jwk.x), y: coordinate(jwk.y) }
+  return { privateKey, publicKey }
 }

@@ -272,7 +272,7 @@ describe('doctor', () => {
     expect(find(run, 'legacy')).toEqual({
       cta: null,
       fixed: false,
-      message: `${folder} holds files of the earlier CLI: channels.db, idempotency, store.json. This CLI does not use them. Remove them once their sessions are closed.`,
+      message: `${folder} holds files of the earlier CLI: channels.db, idempotency, store.json. This CLI copies the access keys and remote payers of store.json after login, and does not use the other files. Remove them once their sessions are closed.`,
       name: 'legacy',
       status: 'warn',
     })

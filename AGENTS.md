@@ -10,6 +10,7 @@ Follow the [Uphill rules](.agents/uphill/rules.md), which `uphill rules --write`
 - Every access key has a name. `login` creates the first one. `keys create` adds more, each with one approval on Tempo ID's device page.
 - Tempo ID signs with an account's cloud wallet only for a page, so the CLI changes access keys through the device page or the connection. `keys update` and `keys refresh` approve a replacement. `logout --revoke` ends the connection, which revokes every access key of the CLI. One access key is revoked on Tempo ID's connections page.
 - The session, the named access keys, and the remote payers live in `Store.file()`, at `~/.tempo/id/store.json`, or `id/store.json` under `TEMPO_HOME`. The only other secret is `id/remote-payers.json`, a write-once backup of the remote payers' keys, since a lost key strands its USDC.
+- The CLI never writes the earlier CLI's `wallet/store.json`. After login, `Legacy.importKeys` copies its access keys of the session's account and chain into the named access keys, once each, as `legacy-<address prefix>`, with secp256k1 or P-256 (JSON Web Key) material. The remote payers come back from its `tempo-cli.remotePayers`.
 - Tokens, refresh tokens, private keys, and access keys never appear in output, errors, logs, proofs, or test snapshots.
 - Use Viem, ox, `accounts`, and mppx for protocol logic. Do not reimplement them.
 - Call precompiles through `viem/tempo` actions. Never encode a precompile call with `erc20Abi`, `parseAbi`, or `encodeFunctionData`.

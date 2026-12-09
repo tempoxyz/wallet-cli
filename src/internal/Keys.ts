@@ -22,6 +22,8 @@ export type Entry = {
   createdAt: number
   /** When the access key expires, in milliseconds. Absent for an access key that never expires. */
   expiresAt?: number | undefined
+  /** The P-256 private key of an access key that the earlier CLI created, as a JSON Web Key. Present only for `local`, in place of `privateKey`. */
+  jwk?: JsonWebKey | undefined
   /** The key authorization that the first transaction registers. Absent for the login key, whose session holds it. */
   keyAuthorization?: unknown
   /**
@@ -33,7 +35,7 @@ export type Entry = {
   limits: readonly Limit[]
   /** The name, unique on the network. */
   name: string
-  /** The access key's secp256k1 private key. Present only for `local`. */
+  /** The access key's secp256k1 private key. Present only for `local`, in place of `jwk`. */
   privateKey?: `0x${string}` | undefined
   /** The `--scope` presets that the access key may call, which a replacement keeps. */
   scopes?: readonly string[] | undefined
@@ -60,7 +62,7 @@ type Store = {
 }
 
 /** Runs the read and write of `fn` under the store's lock, so two runs never drop each other's access keys. */
-function update<result>(store: Store, fn: () => Promise<result>) {
+export function update<result>(store: Store, fn: () => Promise<result>) {
   return store.lock ? store.lock(item, fn) : fn()
 }
 

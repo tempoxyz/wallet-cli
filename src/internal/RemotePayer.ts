@@ -14,6 +14,7 @@ import * as Path from 'node:path'
 
 import * as Config from './Config.ts'
 import * as Errors from './Errors.ts'
+import * as Legacy from './Legacy.ts'
 import * as Lock from './Lock.ts'
 
 /** The store item that holds the remote payers. */
@@ -55,7 +56,7 @@ export function legacy(env: NodeJS.ProcessEnv) {
 /**
  * Returns the remote payer of `options.account`, or `undefined` without one. It never creates a
  * payer. A payer that only the backup holds returns to the store. A payer that only the earlier
- * CLI's backup holds goes to the backup first.
+ * CLI's backup or the earlier CLI's store holds goes to the backup first.
  *
  * @throws {Errors.CliError} With `E_RUNTIME`, for a backup that is no valid JSON table, or a payer
  *   whose address does not match its key.
@@ -67,7 +68,10 @@ export async function load(store: Store, options: load.Options): Promise<Payer |
   if (current) return payer(current)
 
   const saved = read(backup(options.env)).payers[key]
-  const earlier = saved ? undefined : read(legacy(options.env)).payers[key]
+  const earlier = saved
+    ? undefined
+    : (read(legacy(options.env)).payers[key] ??
+      (await Legacy.remotePayer(options.env, options.account)))
   const entry = saved ?? earlier
   if (!entry) return undefined
   if (earlier) {

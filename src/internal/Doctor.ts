@@ -414,7 +414,7 @@ async function checkLegacy(env: NodeJS.ProcessEnv): Promise<Finding[]> {
       })
   }
   findings.push({
-    message: `${folder} holds files of the earlier CLI: ${files.join(', ')}. This CLI does not use them. Remove them once their sessions are closed.`,
+    message: `${folder} holds files of the earlier CLI: ${files.join(', ')}. This CLI copies the access keys and remote payers of store.json after login, and does not use the other files. Remove them once their sessions are closed.`,
     name: 'legacy',
     status: 'warn',
   })
