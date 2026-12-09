@@ -111,12 +111,17 @@ export async function* sseJson(chunks: AsyncIterable<string | Uint8Array>) {
     }
     return undefined
   }
+  // A carriage return that ends a chunk can start a CRLF, so the next chunk drops a leading line feed.
+  let lineFeed = false
   for await (const chunk of chunks) {
     pending += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true })
+    if (lineFeed && pending) {
+      if (pending.startsWith('\n')) pending = pending.slice(1)
+      lineFeed = false
+    }
     let index: number
     while ((index = pending.search(/\r\n|\n|\r/)) >= 0) {
-      // A carriage return at the end of a chunk can start a CRLF whose line feed comes next.
-      if (index === pending.length - 1 && pending.endsWith('\r')) break
+      lineFeed = index === pending.length - 1 && pending.endsWith('\r')
       const text = pending.slice(0, index)
       pending = pending.slice(index + (pending.startsWith('\r\n', index) ? 2 : 1))
       const out = line(text)

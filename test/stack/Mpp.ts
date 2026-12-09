@@ -170,7 +170,20 @@ export async function start(): Promise<Server> {
           status: Number(url.searchParams.get('status') ?? 302),
         })
       }
-      // An event stream whose one line passes the CLI's 1 MiB limit before it ends.
+      // Two events in CR lines, one per chunk.
+      case '/events/cr':
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              const encoder = new TextEncoder()
+              controller.enqueue(encoder.encode('data: a\r\r'))
+              await new Promise((resolve) => setTimeout(resolve, 200))
+              controller.enqueue(encoder.encode('data: b\r\r'))
+              controller.close()
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        )
       // One event in CRLF lines, whose first CRLF splits across two chunks.
       case '/events/crlf':
         return new Response(
@@ -185,6 +198,7 @@ export async function start(): Promise<Server> {
           }),
           { headers: { 'content-type': 'text/event-stream' } },
         )
+      // An event stream whose one line passes the CLI's 1 MiB limit before it ends.
       case '/events/huge':
         return new Response(`data: ${'x'.repeat(1_100_000)}`, {
           headers: { 'content-type': 'text/event-stream' },

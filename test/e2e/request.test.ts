@@ -175,6 +175,25 @@ describe('request', () => {
     ).toEqual([{ data: 'first\nsecond', event: 'data', ts: expect.any(String) }])
   })
 
+  test('--sse-json reads events in CR lines, up to the last', async () => {
+    const run = await Cli.run(['request', '--sse-json', server.url('/events/cr')], {
+      home: Env.home(),
+    })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(
+      run.stdout
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).data),
+    ).toMatchInlineSnapshot(`
+      [
+        "a",
+        "b",
+      ]
+    `)
+  })
+
   test('--stream writes the body as it arrives', async () => {
     const run = await Cli.run(['request', '--stream', server.url('/events')], { home: Env.home() })
 
