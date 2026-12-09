@@ -97,6 +97,9 @@ export async function pay(
       `The charge costs ${output.amount} MACH, more than the spending cap of ${cap.value}. To allow it, pass --max-spend ${output.amount}.`,
       { cta: [{ command: retry, description: `Allow a payment of ${output.amount} MACH` }] },
     )
+  await Process.confirm(`Pay ${output.amount} MACH for the challenge on ${network.name}?`, {
+    yes: options.yes,
+  })
 
   const privateKey = env.TEMPO_PRIVATE_KEY
     ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
@@ -157,6 +160,8 @@ export declare namespace pay {
     file?: string | undefined
     /** The spending cap, in MACH. Defaults to `TEMPO_MAX_SPEND`. */
     maxSpend?: string | undefined
+    /** Whether `--yes` confirms the payment without a terminal. */
+    yes?: boolean | undefined
   }
   type ReturnType = {
     amount: string

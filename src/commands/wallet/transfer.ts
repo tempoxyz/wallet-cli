@@ -92,6 +92,7 @@ export default Cli.command({
         dryRun: options.dryRun,
         file: options.mppChallengeFile,
         maxSpend: options.maxSpend,
+        yes: options.yes,
       })
     }
 

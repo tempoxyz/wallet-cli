@@ -147,10 +147,10 @@ describe('transfer', () => {
     expect(file.json).toMatchObject({ amount: '1.5', maxSpend: '2' })
   })
 
-  test('--mach refuses a charge above the spending cap, and a charge without a cap', async () => {
+  test('--mach refuses a charge above the spending cap, without a cap, and without --yes', async () => {
     const home = Env.home()
     const header = await challenge('1500000')
-    const [above, uncapped] = await Promise.all([
+    const [above, uncapped, unconfirmed] = await Promise.all([
       Cli.run(
         [
           'wallet',
@@ -169,6 +169,20 @@ describe('transfer', () => {
         env: { ...testnet, TEMPO_MAX_SPEND: '' },
         home,
       }),
+      Cli.run(
+        [
+          'wallet',
+          'transfer',
+          '--mach',
+          '-n',
+          'testnet',
+          '--max-spend',
+          '2',
+          '--mpp-challenge',
+          header,
+        ],
+        { env: testnet, home },
+      ),
     ])
 
     expect(above.json).toMatchObject({
@@ -179,6 +193,11 @@ describe('transfer', () => {
     expect(uncapped.json).toMatchObject({
       code: 'E_USAGE',
       message: 'MACH needs a spending cap. Pass --max-spend, or set TEMPO_MAX_SPEND.',
+    })
+    expect(unconfirmed.json).toMatchObject({
+      code: 'E_USAGE',
+      message:
+        'Pay 1.5 MACH for the challenge on testnet? Pass --yes to confirm without a terminal.',
     })
   })
 })
