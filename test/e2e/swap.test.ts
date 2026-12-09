@@ -68,6 +68,18 @@ describe('swap', () => {
     expect(await balance(home, 'pathUSD')).toBe(before)
   })
 
+  test('--dry-run keeps --fee-token in the command that submits the reviewed swap', async () => {
+    const run = await Cli.run(
+      ['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--fee-token', 'alphaUSD', '--dry-run'],
+      { home },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json.cta.commands[0].command).toMatchInlineSnapshot(
+      `"tempo wallet swap 1 0x20c0000000000000000000000000000000000000 0x20c0000000000000000000000000000000000001 --min-amount-out 0.9949 --slippage-bps 50 --fee-token 0x20c0000000000000000000000000000000000001 --yes --network local"`,
+    )
+  })
+
   test('swaps an exact input on the DEX', async () => {
     const before = await balance(home, 'alphaUSD')
     const run = await Cli.run(['wallet', 'swap', '2', 'pathUSD', 'alphaUSD', '--yes'], { home })

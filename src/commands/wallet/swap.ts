@@ -103,6 +103,7 @@ export default Cli.command({
                     ...bound,
                     '--slippage-bps',
                     String(output.slippageBps),
+                    ...(c.options.feeToken ? ['--fee-token', output.feeToken] : []),
                     ...(context.keyName ? ['--key', context.keyName] : []),
                     '--yes',
                   ]
