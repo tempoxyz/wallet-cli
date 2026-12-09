@@ -487,9 +487,12 @@ async function sources(
  * A bridge that can still deliver keeps a share of the payer's USDC for its own payment.
  *
  * @throws {Errors.CliError} With `E_PAYMENT_OUTCOME_UNKNOWN`, while an earlier bridge can deliver.
+ *   With `options.spend`, only when the payer's USDC cannot cover that spend and every such payment.
  */
 export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Options) {
-  const { network } = options
+  const { network, spend } = options
+  let claimed = 0n
+  let pending: string | undefined
   for (const earlier of Funding.list(env)) {
     if (
       earlier.attemptId === options.except ||
@@ -507,8 +510,12 @@ export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Optio
       Funding.remove(env, { id: earlier.attemptId })
       continue
     }
-    throw inFlight(earlier.attemptId)
+    // A status that the route could not report counts as a bridge that can still deliver.
+    if (!spend) throw inFlight(earlier.attemptId)
+    claimed += BigInt(earlier.requirement.amount)
+    pending ??= earlier.attemptId
   }
+  if (spend && pending && spend.held - claimed < spend.amount) throw inFlight(pending)
 }
 
 export declare namespace reconcile {
@@ -520,6 +527,11 @@ export declare namespace reconcile {
     network: Network.Network
     /** The remote payer, which the bridges deliver to. */
     payer: `0x${string}`
+    /**
+     * A payment that needs no bridge: its amount and the payer's USDC, in base units. Without it,
+     * every bridge that can still deliver refuses.
+     */
+    spend?: { amount: bigint; held: bigint } | undefined
   }
 }
 

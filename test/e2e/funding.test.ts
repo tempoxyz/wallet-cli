@@ -129,6 +129,55 @@ describe('request --funding auto', () => {
     })
   })
 
+  test('an earlier bridge that can still deliver blocks a payment only when the USDC cannot cover both', async () => {
+    // An earlier test's bridge left its operation. Without routes, its status stays unknown.
+    const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
+    const operations = Path.join(home, 'id', 'funding', 'operations')
+    const name = Fs.readdirSync(operations).find((entry) => entry.endsWith('.json'))!
+    const { id } = JSON.parse(Fs.readFileSync(Path.join(operations, name), 'utf8')).operation
+    const attempt = Path.join(
+      home,
+      'id',
+      'funding',
+      'attempts',
+      `${Crypto.createHash('sha256').update(id).digest('hex')}.json`,
+    )
+    const earlier = (amount: string) =>
+      Fs.writeFileSync(
+        attempt,
+        JSON.stringify({
+          attemptId: id,
+          createdAt: Math.floor(Date.now() / 1000),
+          destination: { chainId: Evm.chainId, name: 'base' },
+          fingerprint: 'f',
+          payer: keys.json.remotePayer,
+          requirement: { amount, asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
+          source: '0x0000000000000000000000000000000000000002',
+          tempoChainId: 1337,
+          url: 'https://example.com',
+        }),
+      )
+    const chains = JSON.parse(Env.stack()!.TEMPO_DEV_CHAINS!)
+    delete chains.tempo['1337'].relay
+    delete chains.tempo['1337'].stargate
+    const pay = () =>
+      Cli.run(['request', '--funding', 'auto', server.url('/x402')], {
+        env: { TEMPO_DEV_CHAINS: JSON.stringify(chains) },
+        home,
+      })
+
+    // The payer holds 0.03 USDC, less than the 1 USDC that the earlier payment needs.
+    earlier('1000000')
+    const refused = await pay()
+    // The 0.01 USDC that the earlier payment needs leaves enough for this one.
+    earlier('10000')
+    const paid = await pay()
+    Fs.rmSync(attempt)
+
+    expect(failure(refused)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    expect(paid.exitCode, paid.stderr).toBe(0)
+  })
+
   test('pays from the USDC that the remote payer holds, with no bridge, once earlier bridges settle', async () => {
     // An earlier attempt to the payer that never started holds none of its USDC.
     const keys = await Cli.run(['wallet', 'keys', 'list'], { home })

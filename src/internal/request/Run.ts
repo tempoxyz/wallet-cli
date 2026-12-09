@@ -458,7 +458,12 @@ export async function execute(options: execute.Options) {
     if (held >= offer.amount)
       await (
         await import('../Bridge.ts')
-      ).reconcile(env, { chainId: destination.chainId, network, payer: found.address })
+      ).reconcile(env, {
+        chainId: destination.chainId,
+        network,
+        payer: found.address,
+        spend: { amount: offer.amount, held },
+      })
     const funding =
       held < offer.amount
         ? await (async () => {
