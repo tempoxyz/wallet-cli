@@ -19,7 +19,9 @@ export function stack(): Record<string, string> | undefined {
     .filter((line) => line.includes('='))
     .map((line) => {
       const index = line.indexOf('=')
-      return [line.slice(0, index), line.slice(index + 1)] as const
+      const value = line.slice(index + 1)
+      // `scripts/stack.ts` single-quotes a value that a shell would split, such as JSON.
+      return [line.slice(0, index), value.replace(/^'(.*)'$/, '$1')] as const
     })
   return Object.fromEntries(entries)
 }

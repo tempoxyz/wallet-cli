@@ -11,6 +11,9 @@ export const id =
 export const api =
   process.env.TEMPO_API_IMAGE || 'ghcr.io/tempoxyz/api-dev:3fcea33b6c6f82bab5bcce9afb523b9ebbd7f449'
 
+// The Foundry release whose anvil stands in for Base, as the old CLI's suite pinned it.
+export const evm = process.env.EVM_IMAGE || 'ghcr.io/foundry-rs/foundry:v1.8.4'
+
 export const postgres = 'postgres:17-alpine'
 
 // The tidx release that indexer.tempo.xyz runs, and the ClickHouse version of tempoxyz/api's

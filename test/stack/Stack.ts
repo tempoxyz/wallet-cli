@@ -1,10 +1,15 @@
 import { Setup } from 'prool/playwright'
+import * as Bridges from './Bridges.ts'
 import * as Chain from './Chain.ts'
+import * as Evm from './Evm.ts'
+import * as LayerZero from './LayerZero.ts'
+import * as Relay from './Relay.ts'
 import * as TempoApi from './TempoApi.ts'
 import * as TempoId from './TempoId.ts'
 import * as Tidx from './Tidx.ts'
 
-// `id` starts the node and Tempo ID. `api` adds the Tempo API and tidx.
+// `id` starts the node, Tempo ID, the stand-in for Base, and the bridge stand-ins. `api` adds the
+// Tempo API and tidx.
 export type Mode = 'api' | 'id'
 
 export const modes = ['id', 'api'] as const satisfies readonly Mode[]
@@ -20,8 +25,11 @@ export function setup(mode: Mode, options: setup.Options = {}) {
       TempoId.instance(
         mode === 'api' ? { tempoApi: { apiKey: TempoApi.apiKey, url: TempoApi.url } } : {},
       ),
+      service(Evm.start),
       ...(mode === 'api' ? [service(TempoApi.start), service(Tidx.start)] : []),
     ]),
+    // The bridge stand-ins deploy on the node, and release USDC on the stand-in for Base.
+    bridges: service(startBridges),
   }
   if (!options.log) return Setup.define({ instances })
   return Setup.define({
@@ -43,7 +51,10 @@ export function env(mode: Mode) {
   return {
     TEMPO_RPC_URL: Chain.rpcUrl,
     TEMPO_CHAIN_ID: String(Chain.chain.id),
+    TEMPO_DEV_CHAINS: JSON.stringify(Bridges.devChains()),
     TEMPO_ID_URL: TempoId.url,
+    TEMPO_LAYERZERO_SCAN_URL: LayerZero.url,
+    TEMPO_RELAY_URL: Relay.url,
     ...(mode === 'api'
       ? {
           TEMPO_API_URL: TempoApi.url,
@@ -52,6 +63,21 @@ export function env(mode: Mode) {
         }
       : {}),
   }
+}
+
+// Deploys the bridge contracts, then serves the Relay and LayerZero Scan stand-ins.
+async function startBridges() {
+  await Bridges.deploy()
+  const started = await Promise.allSettled([Relay.start(), LayerZero.start()])
+  const stop = async () => {
+    for (const result of started) if (result.status === 'fulfilled') await result.value.stop()
+  }
+  const failed = started.find((result) => result.status === 'rejected')
+  if (failed) {
+    await stop()
+    throw failed.reason
+  }
+  return { stop }
 }
 
 // Wraps a service to log how long it took to start.

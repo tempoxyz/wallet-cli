@@ -1,19 +1,23 @@
 /**
  * A local MPP server for the end-to-end suite, built with mppx against the stack's node. It serves
  * real Tempo charge, session, and subscription endpoints that pay pathUSD to a payee of its own, a
- * paid server-sent event stream, offers that the CLI refuses (x402 and MPP `evm`), free endpoints
- * for the curl-style flags, and a service directory fixture for `tempo wallet services`.
+ * paid server-sent event stream, an MPP `evm` charge and an x402 charge in USDC on the stand-in for
+ * Base, which settle on chain, free endpoints for the curl-style flags, and a service directory
+ * fixture for `tempo wallet services`.
  * @module
  */
 import * as Http from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { Challenge, Receipt } from 'mppx'
-import { Mppx, NodeListener, Request as ServerRequest, Store, tempo } from 'mppx/server'
+import { evm, Mppx, NodeListener, Request as ServerRequest, Store, tempo } from 'mppx/server'
 import { Secp256k1 } from 'ox'
+import { type Hex, parseSignature } from 'viem'
+import { writeContract } from 'viem/actions'
 import { Account, Actions } from 'viem/tempo'
 
 import * as Chain from './Chain.ts'
+import * as Evm from './Evm.ts'
 
 /** A running server. */
 export type Server = {
@@ -72,13 +76,19 @@ function directory(origin: string) {
   }
 }
 
-/** Starts the server on a random loopback port, with a new payee that the faucet funds for fees. */
+/**
+ * Starts the server on a random loopback port, with a new payee that the faucet funds for fees, and
+ * a new settler of EVM charges that holds ETH on the stand-in for Base.
+ */
 export async function start(): Promise<Server> {
   const client = Chain.client
   const currency = Chain.tokens.pathUsd
   const payee = Account.fromSecp256k1(Secp256k1.randomPrivateKey())
   // The payee sends the transactions that close sessions, so it holds pathUSD for their fees.
-  await Actions.faucet.fundSync(client as never, { account: payee.address })
+  const [settler] = await Promise.all([
+    Evm.account(),
+    Actions.faucet.fundSync(client as never, { account: payee.address }),
+  ])
 
   const store = Store.memory()
   const [session] = tempo.session({
@@ -110,6 +120,40 @@ export async function start(): Promise<Server> {
         store,
       } as never),
       session,
+      // Settles each EIP-3009 authorization itself, with `transferWithAuthorization` on chain. An
+      // x402 payment binds to its route by `resource`, as any x402 client binds it.
+      evm.charge({
+        authorization: { name: Evm.usdc.name, version: Evm.usdc.version },
+        chainId: Evm.chainId,
+        currency: Evm.usdc.address,
+        decimals: Evm.usdc.decimals,
+        recipient: payee.address,
+        async settle(options) {
+          const { payload } = options
+          const signature = parseSignature(payload.signature as Hex)
+          const hash = await writeContract(Evm.client, {
+            abi: Evm.abi,
+            account: settler,
+            address: Evm.usdc.address,
+            args: [
+              payload.from as Hex,
+              payload.to as Hex,
+              BigInt(payload.value),
+              BigInt(payload.validAfter),
+              BigInt(payload.validBefore),
+              payload.nonce as Hex,
+              Number(signature.v ?? BigInt(27 + signature.yParity)),
+              signature.r,
+              signature.s,
+            ],
+            chain: Evm.chain,
+            functionName: 'transferWithAuthorization',
+          })
+          await Evm.confirm(hash)
+          return { reference: hash }
+        },
+        x402: { routeBinding: 'resource' },
+      }),
     ],
     secretKey: crypto.randomUUID(),
   })
@@ -243,23 +287,16 @@ export async function start(): Promise<Server> {
         return new Response('event: greeting\ndata: {"hello":"world"}\n\ndata: plain text\n\n', {
           headers: { 'content-type': 'text/event-stream' },
         })
+      // An MPP `evm` charge of 0.01 USDC, without the x402 offer of the same charge.
       case '/evm': {
-        const challenge = Challenge.from({
-          id: crypto.randomUUID(),
-          intent: 'charge',
-          method: 'evm',
-          realm: url.hostname,
-          request: {
-            amount: '10000',
-            chainId: 84532,
-            currency: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
-            decimals: 6,
-          },
-        } as never)
-        return new Response('Payment required', {
-          headers: { 'www-authenticate': Challenge.serialize(challenge) },
-          status: 402,
-        })
+        const result = await payment.evm.charge({ amount: '0.01', description: 'A fortune' })(
+          request,
+        )
+        if (result.status !== 402)
+          return result.withReceipt(Response.json({ fortune: 'Paid in USDC with MPP.' }))
+        const headers = new Headers(result.challenge.headers)
+        headers.delete('payment-required')
+        return new Response(await result.challenge.text(), { headers, status: 402 })
       }
       case '/free':
         return Response.json({ free: true })
@@ -317,19 +354,17 @@ export async function start(): Promise<Server> {
         if (result.status === 402) return result.challenge
         return result.withReceipt(Response.json({ fortune: 'Subscribed.' }))
       }
-      case '/x402':
-        return new Response(JSON.stringify({ x402Version: 2 }), {
-          headers: {
-            'content-type': 'application/json',
-            'payment-required': Buffer.from(
-              JSON.stringify({
-                accepts: [{ amount: '10000', network: 'eip155:84532', scheme: 'exact' }],
-                x402Version: 2,
-              }),
-            ).toString('base64'),
-          },
-          status: 402,
-        })
+      // An x402 v2 `exact` charge of 0.01 USDC, without the MPP offer of the same charge.
+      case '/x402': {
+        const result = await payment.evm.charge({ amount: '0.01', description: 'A fortune' })(
+          request,
+        )
+        if (result.status !== 402)
+          return result.withReceipt(Response.json({ fortune: 'Paid in USDC with x402.' }))
+        const headers = new Headers(result.challenge.headers)
+        headers.delete('www-authenticate')
+        return new Response(await result.challenge.text(), { headers, status: 402 })
+      }
       default:
         return new Response('Not found', { status: 404 })
     }

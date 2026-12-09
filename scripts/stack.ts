@@ -107,9 +107,12 @@ function spawn() {
 }
 
 function variables() {
-  return Object.entries(Stack.env(Stack.mode))
-    .map(([key, value]) => `${key}=${value}\n`)
-    .join('')
+  return (
+    Object.entries(Stack.env(Stack.mode))
+      // Single quotes keep a value such as `TEMPO_DEV_CHAINS`'s JSON whole when a shell sources the file.
+      .map(([key, value]) => `${key}=${/^[\w./:@-]*$/.test(value) ? value : `'${value}'`}\n`)
+      .join('')
+  )
 }
 
 // Whether the stack's Tempo ID and node answer, such as a stack of a process that lost its lock.

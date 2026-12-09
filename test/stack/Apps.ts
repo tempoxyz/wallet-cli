@@ -4,7 +4,10 @@ import type * as TestContainers from 'prool/testcontainers'
 // The stack's ports, in a range that no common dev server takes: anvil and Tempo's own dev setups
 // serve 8545, `wrangler dev` 8787, and tempo.com-exp's stack 9545, 9546, and 8790.
 export const ports = {
+  evm: 18550,
+  layerZeroScan: 18551,
   node: 18545,
+  relay: 18552,
   tempoApi: 18546,
   tempoId: 18547,
   tidx: 18549,
