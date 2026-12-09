@@ -13,8 +13,11 @@ import * as Env from './Env.ts'
 // The stack's chain ID replaces testnet's, which has MACH.
 const testnet = { TEMPO_CHAIN_ID: '' }
 
-/** Returns a `WWW-Authenticate` value of a MACH charge of `amount` base units on testnet. */
-async function challenge(amount: string) {
+/**
+ * Returns a `WWW-Authenticate` value of a MACH charge of `amount` base units on testnet, with
+ * `details` in its method details.
+ */
+async function challenge(amount: string, details: Record<string, unknown> = {}) {
   const { machineTokenDeployments } = await import('mppx/tempo')
   const token = (machineTokenDeployments as Record<number, { token: string }>)[42431]!.token
   return Challenge.serialize(
@@ -26,7 +29,7 @@ async function challenge(amount: string) {
       request: {
         amount,
         currency: token,
-        methodDetails: { chainId: 42431 },
+        methodDetails: { chainId: 42431, ...details },
         recipient: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
       },
     } as never),
@@ -148,6 +151,40 @@ describe('transfer', () => {
       }
     `)
     expect(file.json).toMatchObject({ amount: '1.5', maxSpend: '2' })
+  })
+
+  test('--mach refuses a challenge whose split recipient is no address, before the prompt prints it', async () => {
+    const home = Env.home()
+    const refused = await Promise.all(
+      [
+        // An OSC 52 sequence, which writes to the clipboard of the terminal.
+        { splits: [{ amount: '1', recipient: '\u001b]52;c;aGk=\u0007' }] },
+        { splits: [{ amount: '1' }] },
+      ].map(async (details) =>
+        Cli.run(
+          [
+            'wallet',
+            'transfer',
+            '--mach',
+            '--dry-run',
+            '-n',
+            'testnet',
+            '--mpp-challenge',
+            await challenge('1500000', details),
+          ],
+          { env: testnet, home },
+        ),
+      ),
+    )
+
+    for (const run of refused) {
+      expect(run.exitCode).toBe(4)
+      expect(run.json).toMatchObject({
+        code: 'E_PAYMENT',
+        message:
+          'The MACH charge names a recipient that is no address, so the CLI does not pay it. Check the challenge with its provider.',
+      })
+    }
   })
 
   test('--mach refuses a charge above the spending cap, without a cap, and without --yes', async () => {

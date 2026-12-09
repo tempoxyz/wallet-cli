@@ -76,10 +76,22 @@ export async function pay(
     methodDetails?: { splits?: readonly { recipient?: unknown }[] | undefined } | undefined
     recipient?: unknown
   }
-  const recipients = [
+  const named = [
     request.recipient,
-    ...(request.methodDetails?.splits ?? []).map((split) => split.recipient),
-  ].filter((recipient): recipient is string => typeof recipient === 'string')
+    ...(request.methodDetails?.splits ?? []).map((split) => split?.recipient),
+  ]
+  // The prompt prints each recipient, so a recipient that is no address, such as text with terminal
+  // escape sequences, stops the payment.
+  if (
+    !named.every(
+      (recipient) => typeof recipient === 'string' && /^0x[0-9a-fA-F]{40}$/.test(recipient),
+    )
+  )
+    throw Errors.from(
+      'E_PAYMENT',
+      'The MACH charge names a recipient that is no address, so the CLI does not pay it. Check the challenge with its provider.',
+    )
+  const recipients = named as string[]
   const output = {
     amount: Tokens.format(amount),
     chainId: network.chainId,

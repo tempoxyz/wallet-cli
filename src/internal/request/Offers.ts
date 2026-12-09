@@ -72,7 +72,8 @@ export async function only(response: Response, offer: Offer): Promise<Response> 
 
 /**
  * Returns whether `challenge` asks for the payment of `offer`: the same intent, chain, realm, token,
- * and recipient. A token can have one address on every Tempo chain, so the chain must match too.
+ * recipient, and split payments. A token can have one address on every Tempo chain, so the chain
+ * must match too. The split payments send funds to more recipients, so they must match too.
  */
 export function same(challenge: Offer, offer: Offer) {
   return (
@@ -80,7 +81,23 @@ export function same(challenge: Offer, offer: Offer) {
     chainId(challenge) === chainId(offer) &&
     challenge.realm === offer.realm &&
     token(challenge) === token(offer) &&
-    challenge.request.recipient === offer.request.recipient
+    challenge.request.recipient === offer.request.recipient &&
+    splits(challenge) === splits(offer)
+  )
+}
+
+/**
+ * Returns the split payments of `offer` as one string, each recipient in lowercase with its amount,
+ * in the server's order. Returns an empty list for an offer without split payments.
+ */
+function splits(offer: Offer) {
+  const details = offer.request.methodDetails as { splits?: unknown } | undefined
+  const list: readonly unknown[] = Array.isArray(details?.splits) ? details.splits : []
+  return JSON.stringify(
+    list.map((split) => {
+      const { amount, recipient } = (split ?? {}) as { amount?: unknown; recipient?: unknown }
+      return [String(recipient ?? '').toLowerCase(), String(amount ?? '')]
+    }),
   )
 }
 
