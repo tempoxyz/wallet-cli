@@ -8,9 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Each run updates the release, so runs queue and the newest commit publishes last.
+# Each run on main updates the release, so main runs queue and the newest commit publishes last.
+# A manual run on another branch queues apart, so it cannot replace a pending main run.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
