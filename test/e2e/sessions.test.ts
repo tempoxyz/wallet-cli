@@ -59,6 +59,21 @@ describe('sessions', () => {
     expect(run.json).toEqual({ network: 'local', sessions: [], total: 0 })
   })
 
+  test('refuses a sessions file that holds no valid JSON, and keeps it', async () => {
+    const broken = Env.home()
+    const file = Path.join(broken, 'wallet', 'sessions.json')
+    Fs.mkdirSync(Path.dirname(file), { recursive: true })
+    Fs.writeFileSync(file, '{"sessions": [')
+    const run = await Cli.run(['wallet', 'sessions', 'list'], { home: broken })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message: `The sessions file ${file} holds no valid JSON. Repair it, or move it aside to start with no sessions.`,
+    })
+    expect(Fs.readFileSync(file, 'utf8')).toBe('{"sessions": [')
+  })
+
   test('close needs a target or --all, and fails with E_NOT_FOUND for an unknown one', async () => {
     const none = await Cli.run(['wallet', 'sessions', 'close', '--yes'], { home })
     const unknown = await Cli.run(

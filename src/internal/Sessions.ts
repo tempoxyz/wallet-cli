@@ -105,14 +105,37 @@ export function path(env: NodeJS.ProcessEnv = process.env) {
   return Path.join(Config.home(env), 'wallet', 'sessions.json')
 }
 
-/** Reads the sessions file. A missing or unreadable file reads as no sessions. */
+/**
+ * Reads the sessions file. A missing file reads as no sessions.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, for a file that the CLI cannot read or parse, so no
+ *   write replaces the records that it holds.
+ */
 function read(env: NodeJS.ProcessEnv): File {
-  try {
-    const value = JSON.parse(Fs.readFileSync(path(env), 'utf8')) as Partial<File>
-    return { imports: value.imports ?? [], sessions: value.sessions ?? [] }
-  } catch {
-    return { imports: [], sessions: [] }
-  }
+  const text = (() => {
+    try {
+      return Fs.readFileSync(path(env), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw Errors.usage(
+        `The CLI cannot read the sessions file ${path(env)}: ${(error as Error).message}. Fix its permissions, then try again.`,
+      )
+    }
+  })()
+  if (text === undefined) return { imports: [], sessions: [] }
+  const value = (() => {
+    try {
+      return JSON.parse(text) as unknown
+    } catch {
+      return undefined
+    }
+  })()
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw Errors.usage(
+      `The sessions file ${path(env)} holds no valid JSON. Repair it, or move it aside to start with no sessions.`,
+    )
+  const file = value as Partial<File>
+  return { imports: file.imports ?? [], sessions: file.sessions ?? [] }
 }
 
 /** Writes the sessions file, readable only by the user. */
