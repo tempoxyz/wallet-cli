@@ -4,14 +4,17 @@
  * The paid request reuses the first 402 response, so a payment adds no round trip.
  * @module
  */
+import * as Chains from '../Chains.ts'
 import * as Config from '../Config.ts'
 import * as Context from '../Context.ts'
 import * as Errors from '../Errors.ts'
 import * as Network from '../Network.ts'
 import * as Process from '../Process.ts'
+import * as RemotePayer from '../RemotePayer.ts'
 import * as Rpc from '../Rpc.ts'
 import * as Sessions from '../Sessions.ts'
 import * as Tokens from '../Tokens.ts'
+import * as Evm from './Evm.ts'
 import * as Fetch from './Fetch.ts'
 import * as Flags from './Flags.ts'
 import * as Offers from './Offers.ts'
@@ -106,6 +109,37 @@ export async function execute(options: execute.Options) {
 
   const offers = await Offers.parse(first)
   const network = context.network
+  const evm = await Evm.parse(first, {
+    destinations: await Chains.destinations(env, { chainId: network.chainId }),
+  })
+  const pinned = Boolean(flags.mach || flags.paymentToken || flags.paymentIntent !== 'auto')
+  // A Tempo offer pays from the Tempo Account itself, so the CLI prefers it unless a flag names an EVM chain.
+  const offerEvm = (() => {
+    const named = flags.paymentNetwork
+    if (named === 'tempo') return undefined
+    if (named) {
+      if (pinned)
+        throw Errors.usage(
+          `--payment-network ${named} pays a one-time USDC charge, so it takes no --mach, --payment-token, or --payment-intent.`,
+        )
+      const found = evm.offers.find((offer) => Chains.names(offer.destination, named))
+      if (found) return found
+      throw Errors.from(
+        'E_PAYMENT',
+        `The server offers no payment on ${named}${evm.refused.length > 0 ? `: ${evm.refused.join('; ')}` : ''}.`,
+      )
+    }
+    if (offers.tempo.length > 0 || pinned) return undefined
+    if (evm.offers[0]) return evm.offers[0]
+    if (evm.refused.length > 0)
+      throw Errors.from(
+        'E_PAYMENT',
+        `The server offers no payment that tempo request pays: ${evm.refused.join('; ')}.`,
+      )
+    return undefined
+  })()
+  if (offerEvm) return payEvm(offerEvm)
+
   const token = flags.mach
     ? await Tokens.machAddress(network.chainId).then((address) => {
         if (!address) throw Errors.usage(`MACH has no deployment on ${network.name}.`)
@@ -273,6 +307,196 @@ export async function execute(options: execute.Options) {
     await paySession()
   } finally {
     release()
+  }
+
+  /**
+   * Pays the EVM offer `offer` with the remote payer, or with the private key, which is an account
+   * on every chain. The payer must hold the USDC already.
+   */
+  async function payEvm(offer: Evm.Offer) {
+    const { destination } = offer
+    const cap = Flags.maxSpend({ env, flag: flags.maxSpend, saved: Config.read({ env }).maxSpend })
+    const key = flags.privateKey ?? env.TEMPO_PRIVATE_KEY
+    const payer = async (create: boolean) => {
+      if (key) {
+        const value = (
+          key.trim().startsWith('0x') ? key.trim() : `0x${key.trim()}`
+        ) as `0x${string}`
+        if (!/^0x[0-9a-fA-F]{64}$/.test(value))
+          throw Errors.usage(
+            'The private key is no 32-byte hex value. Pass 64 hex characters, with or without 0x.',
+          )
+        const { privateKeyToAccount } = await import('viem/accounts')
+        const account = privateKeyToAccount(value)
+        return {
+          account,
+          address: account.address,
+          source: flags.privateKey ? 'flag' : 'env',
+        } as const
+      }
+      const current = await Context.session(context)
+      const store = (await context.accounts()).config.store as Parameters<
+        typeof RemotePayer.load
+      >[0]
+      const options = { account: Context.account(current), env }
+      const found = create
+        ? await RemotePayer.ensure(store, options)
+        : await RemotePayer.load(store, options)
+      return found ? ({ ...found, source: 'wallet' } as const) : undefined
+    }
+    const usdc = (value: bigint) => Tokens.format(value)
+
+    if (flags.dryRun) {
+      const found = await payer(false).catch(() => undefined)
+      const held = found
+        ? await Chains.balance(destination, { owner: found.address }).catch(() => undefined)
+        : 0n
+      return Output.write(
+        target,
+        `${JSON.stringify(
+          {
+            amount: usdc(offer.amount),
+            balance: held === undefined ? null : usdc(held),
+            chainId: destination.chainId,
+            deposit: null,
+            intent: 'charge',
+            maxSpend: cap.value,
+            method: offer.kind === 'x402' ? 'x402' : 'evm',
+            network: destination.name,
+            paymentRequired: true,
+            rawAmount: offer.amount.toString(),
+            recurring: false,
+            session: null,
+            signer: {
+              account: null,
+              address: found?.address ?? null,
+              source: found?.source ?? (key ? (flags.privateKey ? 'flag' : 'env') : 'wallet'),
+            },
+            symbol: 'USDC',
+            token: destination.usdc.address.toLowerCase(),
+            withinBudget: offer.amount <= Tokens.parse(cap.value),
+          },
+          null,
+          2,
+        )}\n`,
+      )
+    }
+
+    if (offer.amount > Tokens.parse(cap.value))
+      throw Errors.from(
+        'E_LIMIT_EXCEEDED',
+        `The charge costs ${usdc(offer.amount)} USDC on ${destination.name}, more than the spending cap of ${cap.value}. To allow it, run the command again with --max-spend ${usdc(offer.amount)}.`,
+        {
+          cta: [
+            {
+              command: `tempo request --max-spend ${usdc(offer.amount)} ${Process.quote(url)}`,
+              description: `Allow a payment of ${usdc(offer.amount)}`,
+            },
+          ],
+        },
+      )
+
+    const found = (await payer(true))!
+    const held = await Chains.balance(destination, { owner: found.address }).catch(
+      (error: unknown) => {
+        throw Errors.from(
+          'E_NETWORK',
+          `The CLI could not read the balance on ${destination.name}: ${(error as Error).message.split('\n')[0]}`,
+          { retryable: true },
+        )
+      },
+    )
+    const config = Config.read({ env })
+    const mode =
+      flags.funding ?? Config.parse('funding', Config.effective('funding', { config, env }).value)
+    if (held < offer.amount && mode !== 'auto')
+      throw Errors.from(
+        'E_INSUFFICIENT_FUNDS',
+        `The ${found.source === 'wallet' ? 'remote payer' : 'private key'} ${found.address} holds ${usdc(held)} USDC on ${destination.name}, less than the ${usdc(offer.amount)} USDC of the payment. Send USDC on ${destination.name} to ${found.address}, then try again, or run the command again with --funding auto.`,
+        {
+          cta: [
+            {
+              command: `tempo request --funding auto ${Process.quote(url)}`,
+              description: 'Bridge the USDC from Tempo',
+            },
+          ],
+        },
+      )
+    const funding =
+      held < offer.amount
+        ? await (async () => {
+            const Bridge = await import('../Bridge.ts')
+            const tempo = await (async () => {
+              if (found.source === 'wallet') {
+                const signer = await Context.signer(context)
+                const Transfer = await import('../Transfer.ts')
+                return { client: await Transfer.client(context, signer), source: signer.account }
+              }
+              // A private key is a Tempo account too, which spends its own tokens.
+              const [{ createClient, http }, base] = await Promise.all([
+                import('viem'),
+                Rpc.client(network),
+              ])
+              return {
+                client: createClient({
+                  account: found.account,
+                  chain: base.chain,
+                  transport: http(network.rpcUrl),
+                }),
+                source: found.address,
+              }
+            })()
+            return Bridge.fund(tempo.client as never, {
+              amount: offer.amount,
+              deadline: offer.challenge.expires ? Date.parse(offer.challenge.expires) : undefined,
+              destination,
+              env,
+              limit: Bridge.limit({ flag: flags.maxFundingSpend, maxSpend: cap.value }),
+              log,
+              network,
+              payer: found.address,
+              request: {
+                body:
+                  typeof plan.init.body === 'string'
+                    ? plan.init.body
+                    : JSON.stringify(flags.form ?? null),
+                method: plan.init.method ?? 'GET',
+                url: plan.url,
+              },
+              slippage: Bridge.slippage(flags.maxSlippageBps),
+              source: tempo.source,
+            })
+          })()
+        : undefined
+
+    log(`Paying ${usdc(offer.amount)} USDC on ${destination.name} at ${new URL(url).origin}`)
+    const response = await Evm.pay(found.account, { fetch, init: plan.init, offer, url })
+      // The server holds the signed payment, so the bridged USDC counts as spent.
+      .finally(() => funding?.settled())
+      .catch((error: unknown) => {
+        if (error instanceof Errors.CliError) throw error
+        // The server may hold the signed authorization, and settle it, although no response came.
+        throw Errors.from(
+          'E_PAYMENT_OUTCOME_UNKNOWN',
+          `The paid request failed after the CLI sent the signed payment: ${(error as Error).message}. The service may settle it, so check with ${new URL(url).origin} before you retry.`,
+        )
+      })
+    const payment = response.ok
+      ? {
+          amount: usdc(offer.amount),
+          chainId: destination.chainId,
+          intent: 'charge',
+          network: destination.name,
+          payer: found.address,
+          token: destination.usdc.address.toLowerCase(),
+          txHash: await Evm.receipt(response),
+        }
+      : undefined
+    await deliver({ flags, paid: true, payment, plan, response, started, target })
+    if (payment)
+      log(
+        `Paid ${payment.amount} USDC on ${destination.name}${payment.txHash ? ` in ${payment.txHash}` : ''}`,
+      )
   }
 
   async function paySession() {

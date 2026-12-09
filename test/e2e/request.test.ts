@@ -10,6 +10,7 @@ import * as Path from 'node:path'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 
 import * as Chain from '../stack/Chain.ts'
+import * as Evm from '../stack/Evm.ts'
 import * as Mpp from '../stack/Mpp.ts'
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
@@ -284,20 +285,88 @@ describe('request', () => {
     expect(failure(invalid)).toMatchObject({ code: 'E_USAGE' })
   })
 
-  test('fails with E_PAYMENT for an x402 or MPP evm offer', async () => {
+  test('pays an MPP evm offer and an x402 offer with the USDC of --private-key on base', async () => {
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    await Evm.mint({ amount: 1_000_000n, to: payer })
     const home = Env.home()
-    const x402 = await Cli.run(['request', server.url('/x402')], { home })
-    const evm = await Cli.run(['request', server.url('/evm')], { home })
-
-    expect(x402.exitCode).toBe(4)
-    expect(failure(x402)).toMatchObject({
-      code: 'E_PAYMENT',
-      message:
-        'The server offers only x402, which tempo request does not pay. Use a service that offers a Tempo payment.',
-    })
-    expect(failure(evm).message).toBe(
-      'The server offers only MPP evm, which tempo request does not pay. Use a service that offers a Tempo payment.',
+    const meta = Path.join(home, 'meta.json')
+    const evm = await Cli.run(
+      ['request', '--private-key', privateKey, '--write-meta', meta, server.url('/evm')],
+      { home },
     )
+    const x402 = await Cli.run(['request', '--private-key', privateKey, server.url('/x402')], {
+      home,
+    })
+
+    expect(evm.exitCode, evm.stderr).toBe(0)
+    expect(evm.json).toEqual({ fortune: 'Paid in USDC with MPP.' })
+    expect(JSON.parse(Fs.readFileSync(meta, 'utf8')).payment).toMatchObject({
+      amount: '0.01',
+      chainId: Evm.chainId,
+      intent: 'charge',
+      network: 'base',
+      payer,
+      token: Evm.usdc.address.toLowerCase(),
+    })
+    expect(x402.exitCode, x402.stderr).toBe(0)
+    expect(x402.json).toEqual({ fortune: 'Paid in USDC with x402.' })
+    expect(await Evm.balance(payer)).toBe(980_000n)
+  })
+
+  test('--dry-run of an EVM offer shows its network and the USDC that the payer holds', async () => {
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    await Evm.mint({ amount: 250_000n, to: payer })
+    const run = await Cli.run(
+      ['request', '--dry-run', '--private-key', privateKey, server.url('/x402')],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toMatchObject({
+      amount: '0.01',
+      balance: '0.25',
+      chainId: Evm.chainId,
+      method: 'x402',
+      network: 'base',
+      signer: { address: payer, source: 'flag' },
+      symbol: 'USDC',
+      withinBudget: true,
+    })
+    expect(await Evm.balance(payer)).toBe(250_000n)
+  })
+
+  test('fails with E_INSUFFICIENT_FUNDS without the USDC on base, and names --funding auto', async () => {
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    const run = await Cli.run(['request', '--private-key', privateKey, server.url('/evm')], {
+      home: Env.home(),
+    })
+
+    expect(run.exitCode).toBe(4)
+    expect(failure(run)).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
+    expect(failure(run).message).toBe(
+      `The private key ${payer} holds 0 USDC on base, less than the 0.01 USDC of the payment. Send USDC on base to ${payer}, then try again, or run the command again with --funding auto.`,
+    )
+    expect(failure(run).cta.commands[0].command).toContain('tempo request --funding auto')
+  })
+
+  test('--payment-network tempo refuses an offer only on base', async () => {
+    const run = await Cli.run(
+      [
+        'request',
+        '--payment-network',
+        'tempo',
+        '--private-key',
+        generatePrivateKey(),
+        server.url('/evm'),
+      ],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode).toBe(4)
+    expect(failure(run)).toMatchObject({ code: 'E_PAYMENT' })
   })
 
   test('fails with E_PAYMENT for an intent or token that the server does not offer', async () => {

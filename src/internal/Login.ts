@@ -116,7 +116,10 @@ export async function run(context: Context.Context, options: run.Options): Promi
       `An access key named "${options.name}" exists. Log in with another --name, or revoke it first.`,
       { cta: [{ command: `tempo wallet keys revoke ${options.name}`, description: 'Revoke it' }] },
     )
-  const { limits, request } = await Authorization.permissions(context.network, options)
+  const { limits, request } = await Authorization.permissions(context.network, {
+    ...options,
+    env: context.env,
+  })
 
   const session = await accounts.device
     .signIn({ accessKey: request as never })
@@ -154,7 +157,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
 }
 
 export declare namespace run {
-  type Options = Authorization.permissions.Options & {
+  type Options = Omit<Authorization.permissions.Options, 'env'> & {
     /** The login key's name. */
     name: string
   }

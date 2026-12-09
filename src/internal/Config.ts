@@ -1,6 +1,7 @@
 /**
  * The saved settings, in `wallet/config.json` under `TEMPO_HOME` (`~/.tempo` by default): the
- * default network, each network's RPC URL, and the default spending cap of a payment. The file
+ * default network, each network's RPC URL, the default spending cap of a payment, and the funding
+ * mode. The file
  * holds no secret, but the CLI writes it readable only by the user, since an RPC URL can hold a
  * provider's credential.
  * @module
@@ -14,6 +15,8 @@ import * as Process from './Process.ts'
 
 /** The saved settings. */
 export type Config = {
+  /** How `tempo request` acquires a token it does not hold: `auto`, `tempo`, or `off`. */
+  funding?: string | undefined
   /** The default spending cap of a payment, in token units, such as `"5"`. */
   maxSpend?: string | undefined
   /** The default network's name, as `--network` takes it. */
@@ -28,6 +31,13 @@ export type Config = {
  * time.
  */
 export const settings = {
+  funding: {
+    about: 'auto (bridge to the chain of an EVM offer), tempo, or off',
+    default: 'tempo',
+    env: 'TEMPO_FUNDING',
+    field: 'funding',
+    perNetwork: false,
+  },
   'max-spend': {
     about: 'a positive amount in payment token units, with at most 6 decimal places',
     default: '10',
@@ -87,6 +97,11 @@ export function key(value: string): Key {
  */
 export function parse(name: Key, value: string): string {
   const trimmed = value.trim()
+  if (name === 'funding') {
+    if (trimmed !== 'auto' && trimmed !== 'tempo' && trimmed !== 'off')
+      throw Errors.usage(`"${value}" is no funding mode. Pass ${settings.funding.about}.`)
+    return trimmed
+  }
   if (name === 'max-spend') {
     if (!/^\d+(?:\.\d{1,6})?$/.test(trimmed) || /^[0.]+$/.test(trimmed))
       throw Errors.usage(
@@ -214,6 +229,7 @@ export declare namespace report {
   }
 
   type ReturnType = {
+    funding?: Setting | undefined
     'max-spend'?: Setting | undefined
     network?: Setting | undefined
     'rpc-url'?: Record<(typeof networks)[number], Setting> | undefined

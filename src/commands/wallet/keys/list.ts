@@ -9,6 +9,7 @@ import * as Authorization from '../../../internal/Authorization.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Output from '../../../internal/Output.ts'
+import * as RemotePayer from '../../../internal/RemotePayer.ts'
 import * as Rpc from '../../../internal/Rpc.ts'
 import * as Tokens from '../../../internal/Tokens.ts'
 
@@ -29,12 +30,20 @@ export default Cli.command({
       }),
     ),
     network: z.string(),
+    remotePayer: z
+      .string()
+      .nullable()
+      .describe('The address that pays on EVM chains, or null before the first EVM payment'),
   }),
   async run(c) {
     const context = Context.from(c)
-    await Context.session(context)
+    const session = await Context.session(context)
     const accounts = await context.accounts()
-    const entries = await Keys.list(accounts.config.store as never)
+    const store = accounts.config.store as never
+    const [entries, payer] = await Promise.all([
+      Keys.list(store),
+      RemotePayer.load(store, { account: Context.account(session), env: context.env }),
+    ])
 
     const states = await Promise.all(
       entries.map((entry) =>
@@ -72,6 +81,7 @@ export default Cli.command({
         }
       }),
       network: context.network.name,
+      remotePayer: payer?.address ?? null,
     }
   },
 })

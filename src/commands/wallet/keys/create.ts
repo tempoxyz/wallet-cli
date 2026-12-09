@@ -83,6 +83,7 @@ export default Cli.command({
       )
 
     const { limits, request } = await Authorization.permissions(context.network, {
+      env: context.env,
       expiry: c.options.expiry,
       limits: c.options.limit,
       scopes: c.options.scope,

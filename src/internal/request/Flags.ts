@@ -38,6 +38,12 @@ export const options = z.object({
     .array(z.string())
     .default([])
     .describe('Send a multipart form field: name=value or name=@file'),
+  funding: z
+    .enum(['auto', 'off', 'tempo'])
+    .optional()
+    .describe(
+      'How to pay an EVM offer without the USDC: auto bridges it from Tempo. Defaults to TEMPO_FUNDING, then the funding setting, then tempo',
+    ),
   get: z.boolean().optional().describe('Send the data as query parameters of a GET'),
   head: z.boolean().optional().describe('Send a HEAD request, and show the response headers'),
   header: z
@@ -48,6 +54,16 @@ export const options = z.object({
   json: z.string().optional().describe('Send JSON data as a POST'),
   location: z.boolean().optional().describe('Follow redirects'),
   mach: z.boolean().optional().describe('Pay with MACH. The same as --payment-token MACH'),
+  maxFundingSpend: z
+    .string()
+    .optional()
+    .describe(
+      'The most that cross-chain funding may spend on Tempo, bridge fees included. Defaults to --max-spend plus 5% and 0.10',
+    ),
+  maxSlippageBps: z.coerce
+    .number()
+    .optional()
+    .describe('The maximum slippage of cross-chain funding, in basis points. Defaults to 50'),
   maxSpend: z
     .string()
     .optional()
@@ -59,6 +75,12 @@ export const options = z.object({
     .enum(['auto', 'charge', 'session', 'subscription'])
     .default('auto')
     .describe('The offer to pay: auto prefers a session, then a charge'),
+  paymentNetwork: z
+    .string()
+    .optional()
+    .describe(
+      'The network that pays: tempo, or an EVM chain, such as base. Defaults to Tempo when the server offers it',
+    ),
   paymentToken: z
     .string()
     .optional()

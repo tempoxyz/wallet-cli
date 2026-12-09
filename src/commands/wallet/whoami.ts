@@ -6,9 +6,11 @@
 import { Cli, z } from 'incur'
 
 import * as Authorization from '../../internal/Authorization.ts'
+import * as Chains from '../../internal/Chains.ts'
 import * as Context from '../../internal/Context.ts'
 import * as Keys from '../../internal/Keys.ts'
 import * as Output from '../../internal/Output.ts'
+import * as RemotePayer from '../../internal/RemotePayer.ts'
 import * as Rpc from '../../internal/Rpc.ts'
 import * as Tokens from '../../internal/Tokens.ts'
 
@@ -34,6 +36,18 @@ export default Cli.command({
     keys: z.number().describe('How many named access keys the store holds'),
     network: z.string(),
     ready: z.boolean().describe('Whether the access key can sign and the balance read succeeded'),
+    remotePayer: z
+      .object({
+        address: z.string(),
+        balances: z.array(
+          z.object({
+            amount: z.string().nullable().describe('USDC, or null if the read failed'),
+            network: z.string(),
+          }),
+        ),
+      })
+      .nullable()
+      .describe('The account that pays on EVM chains, or null before the first EVM payment'),
   }),
   async run(c) {
     const context = Context.from(c)
@@ -45,11 +59,13 @@ export default Cli.command({
     const signer = await Context.signer(context).catch(() => undefined)
     const entry = signer ? entries.find((entry) => entry.address === signer.address) : undefined
 
-    const [tokens, primary] = await Promise.all([
+    const [tokens, primary, payer, destinations] = await Promise.all([
       Tokens.list(context.network.chainId),
       Tokens.primary(context.network),
+      RemotePayer.load(store, { account, env: context.env }),
+      Chains.destinations(context.env, { chainId: context.network.chainId }),
     ])
-    const [balances, state] = await Promise.all([
+    const [balances, state, held] = await Promise.all([
       Rpc.balances(context.network, { account, tokens }).catch(() => undefined),
       signer
         ? Rpc.accessKey(context.network, {
@@ -58,6 +74,13 @@ export default Cli.command({
             tokens: entry?.limits.map((limit) => limit.token) ?? [],
           })
         : undefined,
+      Promise.all(
+        payer
+          ? destinations.map((destination) =>
+              Chains.balance(destination, { owner: payer.address }).catch(() => undefined),
+            )
+          : [],
+      ),
     ])
 
     const expired = Boolean(entry?.expiresAt && entry.expiresAt <= Date.now())
@@ -95,6 +118,18 @@ export default Cli.command({
       keys: entries.length,
       network: context.network.name,
       ready: Boolean(signer) && !expired && !state?.revoked && balances !== undefined,
+      remotePayer: payer
+        ? {
+            address: payer.address,
+            balances: destinations.map((destination, index) => {
+              const amount = held[index]
+              return {
+                amount: amount === undefined ? null : Tokens.format(amount),
+                network: destination.name,
+              }
+            }),
+          }
+        : null,
     }
   },
 })

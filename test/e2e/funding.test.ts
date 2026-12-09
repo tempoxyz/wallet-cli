@@ -1,0 +1,189 @@
+/**
+ * Cross-chain funding: `tempo request --funding auto` bridges the shortfall of an EVM payment from
+ * the Tempo Account to the remote payer through the stack's Relay and Stargate stand-ins, then
+ * pays. `tempo wallet funding list` and `funding recover` read and settle the saved attempts.
+ * @module
+ */
+import * as Crypto from 'node:crypto'
+import * as Fs from 'node:fs'
+import * as Path from 'node:path'
+
+import * as Evm from '../stack/Evm.ts'
+import * as Mpp from '../stack/Mpp.ts'
+import * as Cli from './Cli.ts'
+import * as Env from './Env.ts'
+import * as Users from './Users.ts'
+
+const home = Env.home()
+let server: Mpp.Server
+
+beforeAll(async () => {
+  server = await Mpp.start()
+  // The bridges take AlphaUSD, and the fees go in pathUSD, so the access key limits both.
+  await Users.login({
+    args: ['--limit', '100:pathUSD', '--limit', '100:AlphaUSD', '--scope', 'bridge'],
+    home,
+    name: 'laptop',
+  })
+})
+
+afterAll(async () => {
+  await server?.close()
+})
+
+/** Returns `TEMPO_DEV_CHAINS` without Stargate, so Relay is the only route. */
+function withoutStargate() {
+  const chains = JSON.parse(Env.stack()!.TEMPO_DEV_CHAINS!)
+  delete chains.tempo['1337'].stargate
+  return JSON.stringify(chains)
+}
+
+/** Returns the JSON error that a failed run writes to stderr. */
+function failure(run: Cli.Run) {
+  return JSON.parse(run.stderr.slice(run.stderr.indexOf('{')))
+}
+
+describe('request --funding auto', () => {
+  test('bridges the USDC to the remote payer through Relay, then pays the EVM offer', async () => {
+    const run = await Cli.run(['request', '--funding', 'auto', server.url('/evm')], {
+      env: { TEMPO_DEV_CHAINS: withoutStargate() },
+      home,
+      human: true,
+    })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.stdout).toBe('{"fortune":"Paid in USDC with MPP."}')
+    expect(run.stderr).toMatch(/Bridging .* to 0x[0-9a-fA-F]{40} on base through Relay \(request /)
+    expect(run.stderr).toMatch(/Paid 0\.01 USDC on base/)
+
+    const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
+    const payer = keys.json.remotePayer as `0x${string}`
+    expect(payer).toMatch(/^0x[0-9a-fA-F]{40}$/)
+    // The bridge delivered only the shortfall, which the payment spent.
+    expect(await Evm.balance(payer)).toBe(0n)
+
+    const backup = Path.join(home, 'id', 'remote-payers.json')
+    expect(Fs.statSync(backup).mode & 0o777).toBe(0o600)
+    // Compare only the addresses, so a failure prints no private key.
+    const saved = JSON.parse(Fs.readFileSync(backup, 'utf8')) as {
+      payers: Record<string, { address: string }>
+    }
+    expect(Object.values(saved.payers).map((entry) => entry.address)).toEqual([payer])
+
+    const list = await Cli.run(['wallet', 'funding', 'list'], { home })
+    expect(list.json).toMatchObject({ network: 'local', operations: [], total: 0 })
+  })
+
+  test('refuses a bridge above --max-funding-spend, and nothing moves', async () => {
+    const run = await Cli.run(
+      ['request', '--funding', 'auto', '--max-funding-spend', '0.000001', server.url('/evm')],
+      { home },
+    )
+
+    expect(run.exitCode).toBe(4)
+    expect(failure(run)).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+    expect(failure(run).message).toContain('more than --max-funding-spend. Nothing moved.')
+  })
+
+  test('without --funding auto, a payer short of the USDC fails with E_INSUFFICIENT_FUNDS', async () => {
+    const run = await Cli.run(['request', server.url('/evm')], {
+      env: { TEMPO_FUNDING: 'tempo' },
+      home,
+    })
+
+    expect(run.exitCode).toBe(4)
+    expect(failure(run)).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
+    expect(failure(run).message).toContain('The remote payer 0x')
+  })
+
+  test('the funding setting turns cross-chain funding on', async () => {
+    const set = await Cli.run(['wallet', 'config', 'set', 'funding', 'auto', '--yes'], { home })
+    const run = await Cli.run(['request', server.url('/evm')], { home })
+    await Cli.run(['wallet', 'config', 'unset', 'funding', '--yes'], { home })
+
+    expect(set.exitCode, set.stderr).toBe(0)
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toEqual({ fortune: 'Paid in USDC with MPP.' })
+  })
+  test('bridges through Stargate where Relay does not route', async () => {
+    const run = await Cli.run(['request', '--funding', 'auto', server.url('/evm')], {
+      env: { TEMPO_RELAY_URL: '' },
+      home,
+      human: true,
+    })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.stderr).toMatch(/Bridging .* to 0x[0-9a-fA-F]{40} on base through Stargate/)
+    expect(run.stdout).toBe('{"fortune":"Paid in USDC with MPP."}')
+  })
+
+  test('whoami shows the remote payer and its USDC on base', async () => {
+    const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
+    await Evm.mint({ amount: 30_000n, to: keys.json.remotePayer })
+    const run = await Cli.run(['wallet', 'whoami'], { home })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json.remotePayer).toEqual({
+      address: keys.json.remotePayer,
+      balances: [{ amount: '0.03', network: 'base' }],
+    })
+  })
+
+  test('pays from the USDC that the remote payer holds, with no bridge', async () => {
+    const run = await Cli.run(['request', '--funding', 'auto', server.url('/x402')], {
+      home,
+      human: true,
+    })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.stderr).not.toContain('Bridging')
+    expect(run.stdout).toBe('{"fortune":"Paid in USDC with x402."}')
+  })
+})
+
+describe('funding', () => {
+  test('funding list reports no operations on a new machine', async () => {
+    const run = await Cli.run(['wallet', 'funding'], { home: Env.home() })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toEqual({ network: 'local', operations: [], total: 0 })
+  })
+
+  test('funding recover fails with E_NOT_FOUND for an unknown operation', async () => {
+    const run = await Cli.run(['wallet', 'funding', 'recover', 'nope'], { home: Env.home() })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_NOT_FOUND',
+      message: 'No funding operation nope exists. Run `tempo wallet funding list` to see them.',
+    })
+  })
+
+  test('funding recover forgets an abandoned attempt that never started', async () => {
+    const empty = Env.home()
+    const directory = Path.join(empty, 'id', 'funding', 'attempts')
+    Fs.mkdirSync(directory, { recursive: true })
+    const id = crypto.randomUUID()
+    const record = {
+      attemptId: id,
+      createdAt: Math.floor(Date.now() / 1000) - 3600,
+      destination: { chainId: Evm.chainId, name: 'base' },
+      fingerprint: 'f',
+      payer: '0x0000000000000000000000000000000000000001',
+      requirement: { amount: '10000', asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
+      source: '0x0000000000000000000000000000000000000002',
+      tempoChainId: 1337,
+      url: 'https://example.com',
+    }
+    const hash = Crypto.createHash('sha256').update(id).digest('hex')
+    Fs.writeFileSync(Path.join(directory, `${hash}.json`), JSON.stringify(record))
+
+    const list = await Cli.run(['wallet', 'funding', 'list'], { home: empty })
+    const recover = await Cli.run(['wallet', 'funding', 'recover', id], { home: empty })
+    const after = await Cli.run(['wallet', 'funding', 'list'], { home: empty })
+
+    expect(list.json.operations).toMatchObject([{ id, status: 'not_started' }])
+    expect(recover.json).toEqual({ id, network: 'local', reference: null, status: 'not_started' })
+    expect(after.json.total).toBe(0)
+  })
+})

@@ -1,7 +1,7 @@
 /**
- * The offers of a 402 response: the Tempo charges, sessions, and subscriptions that the CLI pays,
- * and the offers that it refuses, such as x402 and MPP `evm`. Selects the offer to pay from the
- * payment intent and token.
+ * The Tempo offers of a 402 response: the charges, sessions, and subscriptions that the CLI pays,
+ * and the offers of other methods, which it refuses. `Evm.ts` reads the x402 and MPP `evm` offers.
+ * Selects the offer to pay from the payment intent and token.
  * @module
  */
 import type { Challenge } from 'mppx'
@@ -18,7 +18,7 @@ export type Offer = Challenge.Challenge & { intent: Intent; method: 'tempo' }
 export type Offers = {
   /** The Tempo offers, in the server's order. */
   tempo: readonly Offer[]
-  /** The offers that the CLI does not pay, such as `x402` or `evm/charge`. */
+  /** The offers of methods that the CLI does not pay, such as `stripe/charge`. */
   unsupported: readonly string[]
 }
 
@@ -39,13 +39,8 @@ export async function parse(response: Response): Promise<Offers> {
         challenge.intent === 'subscription'),
   )
   const unsupported = challenges
-    .filter((challenge) => !tempo.includes(challenge as Offer))
-    .map((challenge) =>
-      challenge.method === 'evm' ? 'MPP evm' : `MPP ${challenge.method}/${challenge.intent}`,
-    )
-  // An x402 server names its offers in the `PAYMENT-REQUIRED` header, which carries no MPP challenge.
-  if (response.headers.has('payment-required') || response.headers.has('x-payment-required'))
-    unsupported.push('x402')
+    .filter((challenge) => !tempo.includes(challenge as Offer) && challenge.method !== 'evm')
+    .map((challenge) => `MPP ${challenge.method}/${challenge.intent}`)
   return { tempo, unsupported: [...new Set(unsupported)] }
 }
 
@@ -109,8 +104,8 @@ export function suggestedDeposit(offer: Offer) {
  * Selects the offer to pay: the one of `intent` on `chainId`, in `token` when it is set. `auto`
  * prefers a session, then a charge, then a subscription. Only offers in an `allowed` token qualify.
  *
- * @throws {Errors.CliError} With `E_PAYMENT`, when the response offers only x402 or MPP `evm`, or
- *   no Tempo offer matches. With `E_LIMIT_EXCEEDED`, when the matching offers ask only for tokens
+ * @throws {Errors.CliError} With `E_PAYMENT`, when the response offers only other methods, or no
+ *   Tempo offer matches. With `E_LIMIT_EXCEEDED`, when the matching offers ask only for tokens
  *   outside `allowed`.
  */
 export function select(

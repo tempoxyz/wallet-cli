@@ -121,6 +121,7 @@ export async function replace(context: Context.Context, options: replace.Options
   }
 
   const { limits: parsed, request } = await Authorization.permissions(context.network, {
+    env: context.env,
     expiry: options.expiry,
     limits,
     scopes: entry.scopes,

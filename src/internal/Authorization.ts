@@ -3,6 +3,7 @@
  * key authorization for output: its limits, its expiry, and its address.
  * @module
  */
+import * as Chains from './Chains.ts'
 import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
 import type * as Network from './Network.ts'
@@ -14,8 +15,8 @@ export const defaultExpiry = '30d'
 /** The limit of an access key that names none: 100 of the network's primary token. */
 export const defaultLimit = '100'
 
-/** The presets of `--scope`, each of which adds the calls of one kind of swap. */
-export const scopes = ['dex', 'mach'] as const
+/** The presets of `--scope`, each of which adds the calls of one kind of swap or of bridging. */
+export const scopes = ['bridge', 'dex', 'mach'] as const
 
 /** A preset of `--scope`. */
 export type Scope = (typeof scopes)[number]
@@ -66,6 +67,7 @@ export async function permissions(network: Network.Network, options: permissions
       token: limit.token,
     })),
     scopes: await calls(network, {
+      env: options.env,
       scopes: options.scopes ?? [],
       tokens: limits.map((limit) => limit.token),
     }),
@@ -75,6 +77,8 @@ export async function permissions(network: Network.Network, options: permissions
 
 export declare namespace permissions {
   type Options = {
+    /** The environment, which `TEMPO_DEV_CHAINS` of the `bridge` preset comes from. */
+    env: NodeJS.ProcessEnv
     expiry?: string | undefined
     limits?: readonly string[] | undefined
     /** The presets of `--scope`. Absent, the access key makes only transfers and MPP payments and closes. */
@@ -86,20 +90,35 @@ export declare namespace permissions {
  * Returns the calls of an access key with the `--scope` presets: the transfers and MPP payments
  * that an access key without presets makes, and for each preset an `approve` of each limited token
  * to the swap contract and the swaps on it. `dex` names the stablecoin DEX, and `mach` the MACH
- * minter, which takes the DEX's calls.
+ * minter, which takes the DEX's calls. `bridge` allows any call to Relay's depository and to
+ * Stargate's OFT and fee wrapper, and an `approve` of each limited token to them. Relay's quote
+ * builds the deposit's calldata, so the preset pins the contracts, not the selectors.
  *
- * @throws {Errors.CliError} With `E_USAGE`, for an unknown preset, or `mach` on a network without a
- *   MACH minter.
+ * @throws {Errors.CliError} With `E_USAGE`, for an unknown preset, `mach` on a network without a
+ *   MACH minter, or `bridge` on a network without a bridge.
  */
 export async function calls(
   network: Network.Network,
-  options: { scopes: readonly string[]; tokens: readonly `0x${string}`[] },
+  options: {
+    env: NodeJS.ProcessEnv
+    scopes: readonly string[]
+    tokens: readonly `0x${string}`[]
+  },
 ) {
   const { Addresses, Scopes, Selectors } = await import('viem/tempo')
 
   const targets: `0x${string}`[] = []
+  const bridges: `0x${string}`[] = []
   for (const scope of new Set(options.scopes)) {
-    if (scope === 'dex') targets.push(Addresses.stablecoinDex)
+    if (scope === 'bridge') {
+      const chainId = network.chainId
+      const depository = Chains.relayDepository(options.env, { chainId })
+      const stargate = await Chains.stargate(options.env, { chainId })
+      if (depository) bridges.push(depository)
+      if (stargate) bridges.push(stargate.feeWrapper, stargate.oft)
+      if (!bridges.length)
+        throw Errors.usage(`No bridge routes from ${network.name}. Remove --scope bridge.`)
+    } else if (scope === 'dex') targets.push(Addresses.stablecoinDex)
     else if (scope === 'mach') {
       const minter = Tokens.machMinter(network.chainId)
       if (!minter) throw Errors.usage(`MACH has no minter on ${network.name}. Remove --scope mach.`)
@@ -111,7 +130,11 @@ export async function calls(
   return [
     ...options.tokens.flatMap((token) => {
       const tip20 = Scopes.tip20(token)
-      return [tip20.transfer(), tip20.transferWithMemo(), tip20.approve({ recipients: targets })]
+      return [
+        tip20.transfer(),
+        tip20.transferWithMemo(),
+        tip20.approve({ recipients: [...targets, ...bridges] }),
+      ]
     }),
     reserve.open(),
     // A session's payer closes it on chain without the payee: it requests the close, then withdraws
@@ -123,6 +146,7 @@ export async function calls(
       const swap = Scopes.contract(target, Selectors.stablecoinDex)
       return [swap.swapExactAmountIn(), swap.swapExactAmountOut()]
     }),
+    ...bridges.map((bridge) => Scopes.target(bridge).any()),
   ]
 }
 

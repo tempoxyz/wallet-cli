@@ -87,6 +87,9 @@ const setting = z.object({
 
 /** The result of `config get`, `config set`, and `config unset`: each setting asked for. */
 export const config = z.object({
+  funding: setting
+    .optional()
+    .describe('How `tempo request` pays an EVM offer without the USDC: auto, tempo, or off'),
   'max-spend': setting.optional().describe('The default spending cap of a payment, in token units'),
   network: setting.optional().describe('The default network'),
   'rpc-url': z
