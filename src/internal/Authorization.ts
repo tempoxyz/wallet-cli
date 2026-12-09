@@ -127,13 +127,16 @@ export async function calls(
   }
 
   const reserve = Scopes.contract(Addresses.tip20ChannelReserve, Selectors.tip20ChannelReserve)
+  // An `approve` without named spenders lets the access key approve any spender, which then moves
+  // tokens past the limits, so only a preset with spenders asks for it.
+  const spenders = [...targets, ...bridges]
   return [
     ...options.tokens.flatMap((token) => {
       const tip20 = Scopes.tip20(token)
       return [
         tip20.transfer(),
         tip20.transferWithMemo(),
-        tip20.approve({ recipients: [...targets, ...bridges] }),
+        ...(spenders.length ? [tip20.approve({ recipients: spenders })] : []),
       ]
     }),
     reserve.open(),
