@@ -444,8 +444,26 @@ export async function requestClose(client: Signer, record: Record) {
       functionName: 'requestClose',
     } as never,
   )
-  await waitForTransactionReceipt(client as never, { hash })
+  await mined(waitForTransactionReceipt(client as never, { hash }), { action: 'close request' })
   return hash
+}
+
+/**
+ * Waits for the receipt of a legacy escrow transaction. A reverted transaction changed nothing, so
+ * the channel keeps its record.
+ *
+ * @throws {Errors.CliError} With `E_PAYMENT`, when the transaction reverted.
+ */
+async function mined(
+  receipt: Promise<{ status: 'reverted' | 'success'; transactionHash: `0x${string}` }>,
+  options: { action: string },
+) {
+  const { status, transactionHash } = await receipt
+  if (status !== 'success')
+    throw Errors.from(
+      'E_PAYMENT',
+      `The ${options.action} ${transactionHash} reverted, so the session stays as it was. Run \`tempo wallet sessions sync\`, then try again.`,
+    )
 }
 
 /** Withdraws the unsettled deposit of `record`'s channel, once its grace period has ended. */
@@ -471,7 +489,7 @@ export async function withdraw(client: Signer, record: Record) {
       functionName: 'withdraw',
     } as never,
   )
-  await waitForTransactionReceipt(client as never, { hash })
+  await mined(waitForTransactionReceipt(client as never, { hash }), { action: 'withdrawal' })
   return hash
 }
 
