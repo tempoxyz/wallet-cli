@@ -51,22 +51,25 @@ function read(file: string) {
 }
 
 /**
- * Removes the stale lock file `file` whose content was `content`. The rename takes the file away
- * atomically, so of several waiters only one removes it. A waiter that took a newer lock instead,
- * which another waiter created meanwhile, puts it back.
+ * Removes the stale lock file `file` whose content was `content`. Waiters reclaim one at a time,
+ * under the guard file. Each owner token is unique, so a file with the same content is the stale
+ * lock itself, never a live lock that another waiter created meanwhile.
  */
 function reclaim(file: string, content: string) {
-  const moved = `${file}.${crypto.randomUUID()}.stale`
+  const guard = `${file}.reclaim`
   try {
-    Fs.renameSync(file, moved)
+    Fs.writeFileSync(guard, String(process.pid), { flag: 'wx', mode: 0o600 })
   } catch {
+    // A waiter that died while it reclaimed leaves its guard. The guarded section takes microseconds.
+    const modified = Fs.statSync(guard, { throwIfNoEntry: false })?.mtimeMs
+    if (modified !== undefined && Date.now() - modified > 5_000) Fs.rmSync(guard, { force: true })
     return
   }
-  if (read(moved) !== content)
-    try {
-      Fs.linkSync(moved, file)
-    } catch {}
-  Fs.rmSync(moved, { force: true })
+  try {
+    if (read(file) === content) Fs.rmSync(file, { force: true })
+  } finally {
+    Fs.rmSync(guard, { force: true })
+  }
 }
 
 /** Returns whether a live process holds the lock file `file` whose content is `content`. */
