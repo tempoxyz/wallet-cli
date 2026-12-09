@@ -56,11 +56,14 @@ export default Cli.command({
         removed++
         return
       }
-      Sessions.put(env, {
-        ...record,
-        closeRequestedAt: state.closeRequestedAt,
-        deposit: state.deposit.toString(),
-        opened: record.opened && state.closeRequestedAt === 0,
+      // A request can save a newer voucher while the chain read runs, so only the chain's fields merge.
+      Sessions.patch(env, {
+        channelId: record.channelId,
+        fn: (latest) => ({
+          closeRequestedAt: state.closeRequestedAt,
+          deposit: state.deposit.toString(),
+          opened: latest.opened && state.closeRequestedAt === 0,
+        }),
       })
     })
 

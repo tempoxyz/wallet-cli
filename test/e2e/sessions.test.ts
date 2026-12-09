@@ -4,7 +4,9 @@
  * @module
  */
 import * as Fs from 'node:fs'
+import * as Http from 'node:http'
 import * as Path from 'node:path'
+import { Readable } from 'node:stream'
 import { DatabaseSync } from 'node:sqlite'
 
 import * as Mpp from '../stack/Mpp.ts'
@@ -195,6 +197,51 @@ describe('sessions', () => {
 
     const origin = await Cli.run(['wallet', 'sessions', 'sync', '--origin', 'not a url'], { home })
     expect(origin.exitCode).toBe(2)
+  })
+
+  test('sync keeps a voucher that a request saves while it reads the chain', async () => {
+    // The test raises the channel's voucher, so it gets its own user.
+    const home = Env.home()
+    const file = Path.join(home, 'wallet', 'sessions.json')
+    await login(home)
+    const channelId = await open(home)
+    // A proxy holds each RPC answer, so the request below lands while sync reads the chain.
+    const rpc = Env.stack()!.TEMPO_RPC_URL!
+    const proxy = Http.createServer(async (request, response) => {
+      const body = await new Response(Readable.toWeb(request) as ReadableStream).text()
+      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      const answer = await fetch(rpc, {
+        body,
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+      })
+      response.writeHead(answer.status, { 'content-type': 'application/json' })
+      response.end(await answer.text())
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+    const { port } = proxy.address() as { port: number }
+
+    const running = Cli.start(['wallet', 'sessions', 'sync'], {
+      env: { TEMPO_RPC_URL: `http://127.0.0.1:${port}` },
+      home,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    // The request's voucher, saved as the CLI saves one: a whole file write under its lock.
+    const records = JSON.parse(Fs.readFileSync(file, 'utf8')) as {
+      sessions: { channelId: string; cumulative: string }[]
+    }
+    const record = records.sessions.find((entry) => entry.channelId === channelId)!
+    const cumulative = (BigInt(record.cumulative) + 1n).toString()
+    record.cumulative = cumulative
+    Fs.writeFileSync(file, JSON.stringify(records))
+    const run = await running.done
+    proxy.close()
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    const after = JSON.parse(Fs.readFileSync(file, 'utf8')) as typeof records
+    expect(after.sessions.find((entry) => entry.channelId === channelId)?.cumulative).toBe(
+      cumulative,
+    )
   })
 
   test("imports a channel of the earlier CLI's channels.db, which stays closable", async () => {

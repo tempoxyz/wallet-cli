@@ -166,6 +166,24 @@ export function put(env: NodeJS.ProcessEnv, record: Record) {
   ])
 }
 
+/**
+ * Merges the fields that `options.fn` derives from the stored record of `options.channelId` into
+ * it, under the file's lock. A concurrent request's newer voucher stays. Does nothing without the
+ * record.
+ */
+export function patch(
+  env: NodeJS.ProcessEnv,
+  options: { channelId: string; fn: (record: Record) => Partial<Record> },
+) {
+  update(env, (sessions) =>
+    sessions.map((record) =>
+      record.channelId.toLowerCase() === options.channelId.toLowerCase()
+        ? { ...record, ...options.fn(record) }
+        : record,
+    ),
+  )
+}
+
 /** Removes the record of `channelId`. */
 export function remove(env: NodeJS.ProcessEnv, options: { channelId: string }) {
   update(env, (sessions) =>
