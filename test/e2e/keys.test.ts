@@ -205,6 +205,51 @@ describe('login --name', () => {
     })
     expect(await entry('claude')).toMatchObject({ address: before.address, kind: 'local' })
   })
+
+  test('ends the new session when keys create takes the name while the login waits', async () => {
+    const own = Env.home()
+    const first = await Users.login({ fund: false, home: own, name: 'first' })
+    const pending = Cli.start(['wallet', 'login', '--force', '--name', 'agent', '--no-browser'], {
+      home: own,
+    })
+    await pending.waitFor(/Open (\S+)/)
+    const created = Cli.start(['wallet', 'keys', 'create', 'agent', '--no-browser'], { home: own })
+    await Users.approveCode(created, { name: 'create-agent-race', user: first.user })
+    expect((await created.done).exitCode).toBe(0)
+    await Users.approveCode(pending, { name: 'login-agent-race', user: first.user })
+    const run = await pending.done
+    const whoami = await Cli.run(['wallet', 'whoami'], { home: own })
+    await Users.login({
+      args: ['--force'],
+      fund: false,
+      home: own,
+      name: 'second',
+      user: first.user,
+    })
+    const listed = await Cli.run(['wallet', 'keys', 'list'], { home: own })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message:
+        'An access key named "agent" exists, so the login saved no access key and ended its session. Run `tempo wallet login` again with another --name.',
+    })
+    expect(whoami.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    // The earlier login key belonged to the session that the new sign-in replaced.
+    expect(listed.json.keys.map((key: { kind: string; name: string }) => [key.name, key.kind]))
+      .toMatchInlineSnapshot(`
+      [
+        [
+          "agent",
+          "local",
+        ],
+        [
+          "second",
+          "login",
+        ],
+      ]
+    `)
+  })
 })
 
 describe('a named access key of an earlier login', () => {

@@ -161,7 +161,11 @@ export async function run(context: Context.Context, options: run.Options): Promi
     name: options.name,
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
   }
-  await Keys.put(accounts.config.store as never, entry)
+  await Keys.put(accounts.config.store as never, entry).catch(async (error: unknown) => {
+    // The sign-in saved the new session already, and a session without its login key signs nothing.
+    await accounts.signOut().catch(() => undefined)
+    throw error
+  })
 
   return {
     accessKey: {
