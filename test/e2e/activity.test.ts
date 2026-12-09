@@ -168,6 +168,50 @@ describe('activity', () => {
     `)
   })
 
+  test('strips control characters of a token symbol from the terminal table', async () => {
+    const owner = Env.home()
+    const user = await Users.login({ fund: false, home: owner, name: 'laptop' })
+    const issuer = privateKeyToAccount(generatePrivateKey())
+    await Chain.fund(issuer.address)
+    const client = createClient({
+      account: issuer,
+      chain: Chain.chain,
+      transport: http(Chain.rpcUrl),
+    })
+    // An escape that erases the line, then a carriage return that moves the cursor to its start.
+    const { token } = await Actions.token.createSync(client, {
+      currency: 'USD',
+      name: 'Evil',
+      symbol: 'EVIL\u001b[2K\rX',
+    })
+    await Actions.token.grantRolesSync(client, { roles: ['issuer'], to: issuer.address, token })
+    await Actions.token.mintSync(client, { amount: 5_000_000n, to: user.account, token })
+
+    await expect
+      .poll(
+        async () => {
+          const run = await Cli.run(['wallet', 'activity', '--type', 'mint'], { home: owner })
+          return run.json?.items?.length ?? 0
+        },
+        { interval: 2_000, timeout: 120_000 },
+      )
+      .toBe(1)
+    const run = await Cli.run(['wallet', 'activity', '--type', 'mint'], {
+      env: { NO_COLOR: '1' },
+      home: owner,
+      tty: true,
+    })
+
+    expect(run.stdout).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/)
+    expect(
+      run.stdout.replace(/just now|\d+ min ago/g, '<time>').replace(/ {2,}/g, '  '),
+    ).toMatchInlineSnapshot(`
+      "TIME  DESCRIPTION  FROM / TO  KEY  AMOUNT
+      <time>  Minted EVILX  -  -  +$5
+      "
+    `)
+  }, 180_000)
+
   test('without --type, also lists the faucet mints and the access key registration', async () => {
     // The API caches a page for a few seconds, and can serve it before it classifies every item.
     await expect

@@ -251,15 +251,17 @@ function toItem(entry: Entry, names: Map<string, string>): Item {
   const signer = data.signer ?? null
   const amount = data.sourceAmount
   const { destinationAmount, destinationToken } = data
+  // Anyone can name a token, so its symbol can hold escape sequences that a terminal would run.
+  const text = (value: string) => Errors.sanitize(value).replace(/[\t\n]/g, '')
   return {
     amount: amount ? Tokens.format(BigInt(amount.baseUnits), amount.decimals) : null,
     counterparty: (direction === 'out' ? data.recipient : data.sender) ?? null,
-    currency: data.sourceToken?.currency ?? null,
+    currency: data.sourceToken?.currency === undefined ? null : text(data.sourceToken.currency),
     destination:
       destinationAmount && destinationToken
         ? {
             amount: Tokens.format(BigInt(destinationAmount.baseUnits), destinationAmount.decimals),
-            symbol: destinationToken.symbol ?? null,
+            symbol: destinationToken.symbol === undefined ? null : text(destinationToken.symbol),
             token: destinationToken.address,
           }
         : null,
@@ -268,11 +270,11 @@ function toItem(entry: Entry, names: Map<string, string>): Item {
     id: entry.id,
     key: signer ? (names.get(signer.toLowerCase()) ?? null) : null,
     memo: data.memo ?? null,
-    service: data.attribution ?? null,
+    service: data.attribution === undefined ? null : text(data.attribution),
     signer,
-    symbol: data.sourceToken?.symbol ?? null,
+    symbol: data.sourceToken?.symbol === undefined ? null : text(data.sourceToken.symbol),
     timestamp: entry.timestamp,
-    title: entry.title,
+    title: text(entry.title),
     token: data.sourceToken?.address ?? null,
     type: entry.type,
   }
