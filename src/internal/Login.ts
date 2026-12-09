@@ -19,12 +19,17 @@ import type * as TempoId from './TempoId.ts'
 /** The environment variable that marks the detached child of `--no-wait`, with its pending file. */
 export const pendingVariable = 'TEMPO_WALLET_PENDING_LOGIN'
 
+/** The variable that names a detached login's ID, which its pending file holds while it is current. */
+export const pendingIdVariable = 'TEMPO_WALLET_PENDING_LOGIN_ID'
+
 /** The state of a login that runs in a detached child. */
 export type Pending = {
   /** The device code's expiry, in milliseconds. */
   expiresAt: number
   /** Why the login failed. Present only for `failed`. */
   error?: { code: Errors.Code; message: string } | undefined
+  /** The ID of the detached login that owns the file. A newer login replaces it. */
+  id?: string | undefined
   /** The login's result. Present only for `approved`. */
   result?: Result | undefined
   /** The process that waits for the approval, which `logout` ends. */
@@ -78,6 +83,15 @@ export function writePending(file: string, pending: Pending) {
   Fs.renameSync(temporary, file)
 }
 
+/**
+ * Returns whether the detached login of `env` still owns the pending file `file`, so a login that a
+ * newer one replaced shows no code and records no outcome.
+ */
+export function owns(file: string, env: NodeJS.ProcessEnv = process.env) {
+  const id = env[pendingIdVariable]
+  return id !== undefined && readPending(file)?.id === id
+}
+
 /** Removes a pending login. */
 export function removePending(file: string) {
   Fs.rmSync(file, { force: true })
@@ -92,10 +106,16 @@ export function cancelPending(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   const file = pendingPath(network, env)
-  const pid = readPending(file)?.pid
-  if (pid && pid !== process.pid)
+  const pending = readPending(file)
+  // The child waits only until its code expires, so after that the ID can belong to another process.
+  if (
+    pending?.status === 'pending' &&
+    pending.pid &&
+    pending.pid !== process.pid &&
+    pending.expiresAt > Date.now()
+  )
     try {
-      process.kill(pid, 'SIGTERM')
+      process.kill(pending.pid, 'SIGTERM')
     } catch {}
   removePending(file)
 }
@@ -137,7 +157,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
     createdAt: Date.now(),
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     kind: 'login',
-    limits,
+    limits: Authorization.approved(limits, signed.limits),
     name: options.name,
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
   }
@@ -147,7 +167,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
     accessKey: {
       address: entry.address,
       expiresAt: Authorization.iso(entry.expiresAt),
-      limits: [...limits],
+      limits: [...entry.limits],
       name: entry.name,
     },
     account: entry.account,
@@ -181,8 +201,11 @@ export function onCode(options: { browser: boolean }) {
  */
 export async function start(options: start.Options): Promise<Pending> {
   const file = pendingPath(options.network, options.env)
-  writePending(file, { expiresAt: Date.now() + 600_000, status: 'starting' })
-  Process.detach(options.args, { ...options.env, [pendingVariable]: file })
+  // An earlier login must not save its session over this one.
+  cancelPending(options.network, options.env)
+  const id = crypto.randomUUID()
+  writePending(file, { expiresAt: Date.now() + 600_000, id, status: 'starting' })
+  Process.detach(options.args, { ...options.env, [pendingIdVariable]: id, [pendingVariable]: file })
 
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {

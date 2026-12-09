@@ -61,15 +61,19 @@ export default Cli.command({
     const pendingFile = process.env[Login.pendingVariable]
     const context = Context.from(c, {
       onCode: pendingFile
-        ? (code) =>
+        ? (code) => {
+            // A newer login replaced this one, so its code must never reach approval.
+            if (!Login.owns(pendingFile)) throw Errors.usage('A newer login replaced this one.')
             Login.writePending(pendingFile, {
               expiresAt: Date.now() + code.expiresIn * 1000,
+              id: process.env[Login.pendingIdVariable],
               pid: process.pid,
               status: 'pending',
               userCode: code.userCode,
               verificationUri: code.verificationUri,
               verificationUriComplete: code.verificationUriComplete,
             })
+          }
         : Login.onCode({ browser: c.options.browser }),
     })
     const options = {
@@ -81,17 +85,21 @@ export default Cli.command({
 
     // The detached child of `--no-wait` records its outcome for `login status`.
     if (pendingFile) {
+      const id = process.env[Login.pendingIdVariable]
       try {
         const result = await Login.run(context, options)
-        Login.writePending(pendingFile, { expiresAt: Date.now(), result, status: 'approved' })
+        if (Login.owns(pendingFile))
+          Login.writePending(pendingFile, { expiresAt: Date.now(), id, result, status: 'approved' })
         return c.ok({ status: 'approved', ...result })
       } catch (error) {
         const normalized = await Errors.normalize(error)
-        Login.writePending(pendingFile, {
-          error: { code: normalized.code as Errors.Code, message: normalized.message },
-          expiresAt: Date.now(),
-          status: 'failed',
-        })
+        if (Login.owns(pendingFile))
+          Login.writePending(pendingFile, {
+            error: { code: normalized.code as Errors.Code, message: normalized.message },
+            expiresAt: Date.now(),
+            id,
+            status: 'failed',
+          })
         throw normalized
       }
     }

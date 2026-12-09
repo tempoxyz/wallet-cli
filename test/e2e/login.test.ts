@@ -151,6 +151,30 @@ describe('logout', () => {
     )
   })
 
+  test('login --no-wait again replaces the pending login, and ends its process', async () => {
+    const home = Env.home()
+    const file = Path.join(home, 'wallet', 'pending-login.local.json')
+    const first = await Cli.run(['wallet', 'login', '--no-wait'], { home })
+    const { pid } = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    const second = await Cli.run(['wallet', 'login', '--no-wait'], { home })
+    const alive = () => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    await expect.poll(alive).toBe(false)
+    expect(second.json.userCode).not.toBe(first.json.userCode)
+    expect(JSON.parse(Fs.readFileSync(file, 'utf8'))).toMatchObject({
+      status: 'pending',
+      userCode: second.json.userCode,
+    })
+    await Cli.run(['wallet', 'logout'], { home })
+  })
+
   test('cancels a pending login, so its approval signs nothing in', async () => {
     const home = Env.home()
     const pending = await Cli.run(['wallet', 'login', '--no-wait'], { home })

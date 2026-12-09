@@ -121,7 +121,7 @@ export async function create(context: Context.Context, options: create.Options) 
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     keyAuthorization: approved.accessKey.keyAuthorization,
     kind: approved.privateKey ? 'local' : 'external',
-    limits,
+    limits: Authorization.approved(limits, signed.limits),
     name,
     ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
@@ -204,7 +204,7 @@ export async function replace(context: Context.Context, options: replace.Options
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     keyAuthorization: approved.accessKey.keyAuthorization,
     kind: 'local',
-    limits: parsed,
+    limits: Authorization.approved(parsed, signed.limits),
     ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
     ...(entry.scopes ? { scopes: entry.scopes } : {}),
   }
