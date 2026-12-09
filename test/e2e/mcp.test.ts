@@ -36,13 +36,13 @@ describe('mcp add', () => {
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
     expect(run.json).toMatchObject({
       agents: ['Amp'],
-      command: 'tempo wallet --key mcp --mcp',
+      command: 'tempo wallet --key mcp --network local --mcp',
       created: true,
       key: { limits: [{ limit: '2', period: '1d', symbol: 'pathUSD' }], name: 'mcp' },
       name: 'tempo-wallet',
     })
     expect(servers()['tempo-wallet']).toMatchObject({
-      args: ['wallet', '--key', 'mcp', '--mcp'],
+      args: ['wallet', '--key', 'mcp', '--network', 'local', '--mcp'],
       command: 'tempo',
     })
   })
@@ -54,7 +54,7 @@ describe('mcp add', () => {
 
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
     expect(run.json).toMatchObject({
-      command: 'tempo wallet --key laptop --mcp',
+      command: 'tempo wallet --key laptop --network local --mcp',
       created: false,
       key: { name: 'laptop' },
     })
@@ -69,32 +69,58 @@ describe('mcp add', () => {
 })
 
 describe('mcp server', () => {
-  test('refuses a tool call that names another access key than the pinned one', async () => {
-    const server = Cli.start(['wallet', '--key', 'mcp', '--mcp'], { home, human: true })
-    const send = (message: object) => server.input(`${JSON.stringify(message)}\n`)
-    send({
-      id: 1,
-      jsonrpc: '2.0',
-      method: 'initialize',
-      params: {
-        capabilities: {},
-        clientInfo: { name: 'test', version: '1' },
-        protocolVersion: '2024-11-05',
-      },
-    })
-    await server.waitFor(/"id":1/)
-    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
-    send({
-      id: 2,
-      jsonrpc: '2.0',
-      method: 'tools/call',
-      params: {
-        arguments: { arguments: { key: 'laptop' }, name: 'whoami' },
-        name: 'call_read_tool',
-      },
-    })
+  test.each([[['--key', 'mcp']], [['--key=mcp']]])(
+    'refuses a tool call that names another access key than the one %j pins',
+    async (key) => {
+      const server = Cli.start(['wallet', ...key, '--mcp'], { home, human: true })
+      const send = (message: object) => server.input(`${JSON.stringify(message)}\n`)
+      send({
+        id: 1,
+        jsonrpc: '2.0',
+        method: 'initialize',
+        params: {
+          capabilities: {},
+          clientInfo: { name: 'test', version: '1' },
+          protocolVersion: '2024-11-05',
+        },
+      })
+      await server.waitFor(/"id":1/)
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+      send({
+        id: 2,
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: {
+          arguments: { arguments: { key: 'laptop' }, name: 'whoami' },
+          name: 'call_read_tool',
+        },
+      })
 
-    await server.waitFor(/This MCP server signs only with the access key \\"mcp\\"/)
-    server.kill()
-  })
+      await server.waitFor(/This MCP server signs only with the access key \\"mcp\\"/)
+      send({
+        id: 3,
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: {
+          arguments: { arguments: { local: true, name: 'laptop', yes: true }, name: 'keys_revoke' },
+          name: 'call_write_tool',
+        },
+      })
+      await server.waitFor(/acts only on the access key \\"mcp\\"[^\n]*"id":3/)
+      send({
+        id: 4,
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: {
+          arguments: { arguments: { yes: true }, name: 'logout' },
+          name: 'call_write_tool',
+        },
+      })
+      await server.waitFor(/acts only on the access key \\"mcp\\"[^\n]*"id":4/)
+      const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
+
+      expect(keys.json.keys.map((key: { name: string }) => key.name)).toContain('laptop')
+      server.kill()
+    },
+  )
 })

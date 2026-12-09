@@ -304,7 +304,11 @@ describe('keys revoke', () => {
     expect(await entry('claude')).toMatchObject({ address: claude.address })
   })
 
-  test('--local removes the access key from this machine', async () => {
+  test('--local removes the access key from this machine, and needs --yes without a terminal', async () => {
+    const refused = await Cli.run(['wallet', 'keys', 'revoke', 'claude', '--local'], { home })
+    expect(refused.json).toMatchObject({ code: 'E_USAGE' })
+    expect(await entry('claude')).toBeDefined()
+
     const run = await Cli.run(['wallet', 'keys', 'revoke', 'claude', '--local', '--yes'], { home })
 
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)

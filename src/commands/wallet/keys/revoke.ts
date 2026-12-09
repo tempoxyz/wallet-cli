@@ -9,6 +9,7 @@ import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
+import * as Globals from '../../../internal/Globals.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Network from '../../../internal/Network.ts'
 import * as Process from '../../../internal/Process.ts'
@@ -44,6 +45,7 @@ export default Cli.command({
   }),
   async run(c) {
     const context = Context.from(c)
+    Globals.assertPinned({ name: c.args.name })
     await Context.session(context)
     const accounts = await context.accounts()
     const store = accounts.config.store as never
@@ -52,6 +54,11 @@ export default Cli.command({
     const base = { address: entry.address, name: entry.name, network: context.network.name }
     if (c.options.dryRun) return { ...base, dryRun: true, hash: null, url: null }
     if (c.options.local) {
+      // The private key leaves this machine for good, so the removal needs confirmation too.
+      await Process.confirm(
+        `Remove the access key "${entry.name}" (${entry.address}) from this machine? It stays valid on chain until Tempo ID revokes it.`,
+        { yes: c.options.yes },
+      )
       await Keys.remove(store, { name: entry.name })
       if (entry.kind === 'login') await accounts.signOut().catch(() => undefined)
       return { ...base, dryRun: false, hash: null, url: null }

@@ -73,12 +73,18 @@ else await serve(argv)
 
 /** Serves the CLI with the routes that `argv` reaches. */
 async function serve(argv: readonly string[]) {
-  const [{ Cli }, Globals] = await Promise.all([import('incur'), import('../internal/Globals.ts')])
+  const [{ Cli, Parser }, Globals] = await Promise.all([
+    import('incur'),
+    import('../internal/Globals.ts'),
+  ])
   // incur applies the globals of `--mcp` only as defaults, so `Context.from` refuses a tool call that
-  // names another access key than the server's.
+  // names another access key than the server's. incur's own parser reads every spelling of --key.
   if (argv.includes('--mcp')) {
-    const index = argv.findIndex((word) => word === '--key' || word === '-k')
-    const pinned = (index === -1 ? undefined : argv[index + 1]) ?? process.env.TEMPO_ACCESS_KEY
+    const { parsed } = Parser.parseGlobals([...argv], Globals.schema, Globals.alias, {
+      validate: false,
+    })
+    const key = (parsed as { key?: unknown }).key
+    const pinned = (typeof key === 'string' ? key : undefined) ?? process.env.TEMPO_ACCESS_KEY
     if (pinned) process.env[Globals.pinnedVariable] = pinned
   }
   const directory = new URL('../commands/wallet/', import.meta.url)

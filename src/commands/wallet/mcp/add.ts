@@ -94,7 +94,8 @@ export default Cli.command({
     const result = await SyncMcp.register('tempo-wallet', {
       agents: c.options.agent ?? [],
       cli: 'tempo wallet',
-      command: `tempo wallet --key ${name} --mcp`,
+      // The access key lives in the network's own store, and an agent's environment names no network.
+      command: `tempo wallet --key ${name} --network ${context.network.name} --mcp`,
       global: c.options.global,
     }).catch((error: unknown) => {
       throw Errors.from(
