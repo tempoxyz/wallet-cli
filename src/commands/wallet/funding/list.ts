@@ -8,6 +8,7 @@ import { Cli, z } from 'incur'
 import * as Bridge from '../../../internal/Bridge.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Funding from '../../../internal/Funding.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Tokens from '../../../internal/Tokens.ts'
 
 export default Cli.command({
@@ -36,6 +37,7 @@ export default Cli.command({
     ),
     total: z.number(),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const attempts = Funding.list(context.env).filter(

@@ -10,6 +10,7 @@ import { Cli, z } from 'incur'
 import * as Authorization from '../../../internal/Authorization.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Login from '../../../internal/Login.ts'
 import * as Network from '../../../internal/Network.ts'
@@ -55,6 +56,7 @@ export default Cli.command({
       .describe('Wait for the approval. --no-wait returns the code at once'),
   }),
   output: Output.login,
+  render: Human.render,
   async run(c) {
     const name = c.options.name ?? hostname()
     Keys.assertName(name)

@@ -6,6 +6,7 @@
 import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Login from '../../../internal/Login.ts'
 import * as Output from '../../../internal/Output.ts'
 
@@ -22,6 +23,7 @@ export default Cli.command({
       .describe('The most checks. Defaults to no limit'),
   }),
   output: Output.login,
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const result = await Login.wait(Login.pendingPath(context.network, context.env), {

@@ -68,6 +68,26 @@ describe('config get', () => {
     `)
   })
 
+  test('renders a table of the settings at a terminal', async () => {
+    const run = await Cli.run(['wallet', 'config', 'get'], {
+      env: { NO_COLOR: '1', TEMPO_RPC_URL: undefined },
+      home: Env.home(),
+      tty: true,
+    })
+
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout).toMatchInlineSnapshot(`
+      "SETTING          VALUE                           SOURCE
+      funding          tempo                           default
+      max-spend        10                              default
+      network          local                           env
+      rpc-url.local    http://127.0.0.1:18545/1        default
+      rpc-url.mainnet  https://rpc.tempo.xyz           default
+      rpc-url.testnet  https://rpc.moderato.tempo.xyz  default
+      "
+    `)
+  })
+
   test('`config` without a subcommand shows every setting', async () => {
     const run = await Cli.run(['wallet', 'config'], { home: Env.home() })
 

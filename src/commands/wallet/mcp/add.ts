@@ -11,6 +11,7 @@ import * as Authorization from '../../../internal/Authorization.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Device from '../../../internal/Device.ts'
 import * as Errors from '../../../internal/Errors.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Login from '../../../internal/Login.ts'
 import * as Output from '../../../internal/Output.ts'
@@ -66,6 +67,7 @@ export default Cli.command({
     }),
     name: z.string().describe('The name of the MCP server'),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const name = context.keyName ?? 'mcp'

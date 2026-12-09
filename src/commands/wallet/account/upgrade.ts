@@ -8,6 +8,7 @@ import { Cli, z } from 'incur'
 
 import * as Account from '../../../internal/Account.ts'
 import * as Context from '../../../internal/Context.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Output from '../../../internal/Output.ts'
 import * as Process from '../../../internal/Process.ts'
 
@@ -27,6 +28,7 @@ export default Cli.command({
   output: Output.account.extend({
     upgraded: z.boolean().describe('false for an account that was configurable already'),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     await Context.session(context)

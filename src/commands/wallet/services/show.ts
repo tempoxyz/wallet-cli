@@ -5,6 +5,7 @@
  */
 import { Cli, z } from 'incur'
 
+import * as Render from '../../../internal/Render.ts'
 import * as Process from '../../../internal/Process.ts'
 import * as Services from '../../../internal/Services.ts'
 
@@ -21,6 +22,36 @@ export default Cli.command({
       .nullable()
       .describe('When the CLI fetched a stale copy. Null for a fresh directory'),
   }),
+  render(data) {
+    const short = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text)
+    return [
+      `${Render.paint('bold', data.name)}  ${Render.paint('dim', data.id)}`,
+      data.description ?? '',
+      Render.fields([
+        ['Service URL', data.serviceUrl],
+        ['Page', data.url],
+        ['Categories', data.categories.join(', ') || null],
+        ['Docs', data.docs.apiReference ?? data.docs.homepage],
+        ['llms.txt', data.docs.llmsTxt],
+        ['OpenAPI', data.docs.openapi],
+      ]),
+      data.endpoints.length
+        ? Render.table({
+            columns: ['METHOD', 'PATH', 'PRICE', 'INTENT', 'DESCRIPTION'],
+            right: [2],
+            rows: data.endpoints.map((endpoint) => [
+              endpoint.method,
+              endpoint.path,
+              endpoint.payment.price,
+              endpoint.payment.intent,
+              short(endpoint.description),
+            ]),
+          })
+        : Render.paint('dim', 'No paid endpoints.'),
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  },
   async run(c) {
     const { fetchedAt, services } = await Services.load({
       env: process.env,

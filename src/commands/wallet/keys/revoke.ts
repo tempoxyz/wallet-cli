@@ -10,6 +10,7 @@ import { Cli, z } from 'incur'
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
 import * as Globals from '../../../internal/Globals.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Network from '../../../internal/Network.ts'
 import * as Process from '../../../internal/Process.ts'
@@ -43,6 +44,7 @@ export default Cli.command({
     network: z.string(),
     url: z.string().nullable(),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     Globals.assertPinned({ name: c.args.name })

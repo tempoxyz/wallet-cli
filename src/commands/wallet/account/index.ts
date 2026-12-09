@@ -7,12 +7,14 @@ import { Cli } from 'incur'
 
 import * as Account from '../../../internal/Account.ts'
 import * as Context from '../../../internal/Context.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Output from '../../../internal/Output.ts'
 
 export default Cli.command({
   description: 'Show the Tempo Account: its owners, and whether it is configurable.',
   mcp: { annotations: { idempotentHint: true, openWorldHint: true, readOnlyHint: true } },
   output: Output.account,
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     await Context.session(context)

@@ -7,6 +7,7 @@ import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Sessions from '../../../internal/Sessions.ts'
 
 export default Cli.command({
@@ -31,6 +32,7 @@ export default Cli.command({
     sessions: z.array(Sessions.schema.item),
     total: z.number(),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const { env, network } = context

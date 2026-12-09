@@ -7,6 +7,7 @@
 import { Cli, z } from 'incur'
 
 import * as Errors from '../../internal/Errors.ts'
+import * as Human from '../../internal/Human.ts'
 import * as Process from '../../internal/Process.ts'
 import send from './send.ts'
 
@@ -67,6 +68,7 @@ export default Cli.command({
       wallet: z.string().nullable().describe('The Tempo Account that paid. Absent for --dry-run'),
     }),
   ]),
+  render: Human.render,
   async run(c) {
     const { options } = c
     if (options.credits)

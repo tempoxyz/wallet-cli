@@ -5,12 +5,14 @@
  */
 import { Cli } from 'incur'
 
+import * as Human from '../../internal/Human.ts'
 import * as Process from '../../internal/Process.ts'
 import revoke from './keys/revoke.ts'
 
 export default Cli.command({
   ...revoke,
   description: "Deprecated: use 'tempo wallet keys revoke'.",
+  render: Human.render,
   run(c) {
     if (!c.agent)
       Process.progress(

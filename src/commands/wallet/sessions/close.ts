@@ -8,6 +8,7 @@ import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Network from '../../../internal/Network.ts'
 import * as Process from '../../../internal/Process.ts'
 import * as Sessions from '../../../internal/Sessions.ts'
@@ -66,6 +67,7 @@ export default Cli.command({
       }),
     ),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const { env, network } = context

@@ -12,6 +12,7 @@ import { z } from 'incur'
 import pkg from '../../package.json' with { type: 'json' }
 import * as Config from './Config.ts'
 import * as Errors from './Errors.ts'
+import * as Render from './Render.ts'
 import * as Tokens from './Tokens.ts'
 
 /** The directory's default URL. */
@@ -315,4 +316,31 @@ function distance(a: string, b: string) {
     previous = current
   }
   return previous[b.length] ?? 0
+}
+
+/**
+ * Returns a list of `services list` or `services search` as a table for a person at a terminal,
+ * with each description cut to one short line.
+ */
+export function render(data: z.output<typeof schema.list>) {
+  if (data.services.length === 0) return Render.paint('dim', 'No services match.')
+  const short = (text: string | null) => {
+    if (!text) return null
+    return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text
+  }
+  const table = Render.table({
+    columns: ['ID', 'NAME', 'ENDPOINTS', 'CATEGORIES', 'DESCRIPTION'],
+    right: [2],
+    rows: data.services.map((service) => [
+      Render.paint('bold', service.id),
+      service.name,
+      service.endpointCount === null ? null : String(service.endpointCount),
+      service.categories.join(', ') || null,
+      short(service.description),
+    ]),
+  })
+  const stale = data.fetchedAt
+    ? `\n\n${Render.paint('dim', `A copy from ${Render.date(data.fetchedAt)}, since the directory did not answer.`)}`
+    : ''
+  return `${table}\n\n${Render.paint('dim', `${data.total} services.`)}${stale}`
 }

@@ -9,6 +9,7 @@ import { Cli, z } from 'incur'
 import * as Context from '../../internal/Context.ts'
 import * as Errors from '../../internal/Errors.ts'
 import * as Fund from '../../internal/Fund.ts'
+import * as Human from '../../internal/Human.ts'
 import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
 
@@ -58,6 +59,7 @@ export default Cli.command({
       .describe('The tokens that the faucet sent. Empty for the deposit page'),
     url: z.string().nullable().describe('The deposit page. Absent for the faucet'),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const account = Context.account(await Context.session(context))

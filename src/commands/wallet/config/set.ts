@@ -9,6 +9,7 @@ import { Cli, z } from 'incur'
 import * as Config from '../../../internal/Config.ts'
 import * as Errors from '../../../internal/Errors.ts'
 import * as Globals from '../../../internal/Globals.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Network from '../../../internal/Network.ts'
 import * as Output from '../../../internal/Output.ts'
 import * as Rpc from '../../../internal/Rpc.ts'
@@ -39,6 +40,7 @@ export default Cli.command({
       .describe('Confirm without a prompt. Required without a terminal'),
   }),
   output: Output.config,
+  render: Human.render,
   async run(c) {
     const name = Config.key(c.args.key)
     const value = Config.parse(name, c.args.value)

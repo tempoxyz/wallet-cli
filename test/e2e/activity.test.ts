@@ -203,9 +203,8 @@ describe('activity', () => {
     })
 
     expect(run.stdout).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/)
-    expect(
-      run.stdout.replace(/just now|\d+ min ago/g, '<time>').replace(/ {2,}/g, '  '),
-    ).toMatchInlineSnapshot(`
+    expect(run.stdout.replace(/just now|\d+ min ago/g, '<time>').replace(/ {2,}/g, '  '))
+      .toMatchInlineSnapshot(`
       "TIME  DESCRIPTION  FROM / TO  KEY  AMOUNT
       <time>  Minted EVILX  -  -  +$5
       "

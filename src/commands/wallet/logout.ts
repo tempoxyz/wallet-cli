@@ -10,6 +10,7 @@ import { Cli, z } from 'incur'
 import * as Context from '../../internal/Context.ts'
 import * as Errors from '../../internal/Errors.ts'
 import * as Globals from '../../internal/Globals.ts'
+import * as Human from '../../internal/Human.ts'
 import * as Keys from '../../internal/Keys.ts'
 import * as Login from '../../internal/Login.ts'
 import * as Process from '../../internal/Process.ts'
@@ -46,6 +47,7 @@ export default Cli.command({
         'The access keys revoked on chain: each name, or the address of one this machine does not name',
       ),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     Globals.assertPinned()

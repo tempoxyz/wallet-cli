@@ -9,6 +9,7 @@ import { Cli, z } from 'incur'
 import * as Authorization from '../../../internal/Authorization.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Device from '../../../internal/Device.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Login from '../../../internal/Login.ts'
 import * as Output from '../../../internal/Output.ts'
 
@@ -64,6 +65,7 @@ export default Cli.command({
     name: z.string(),
     network: z.string(),
   }),
+  render: Human.render,
   async run(c) {
     const { name } = c.args
     const context = Context.from(c)

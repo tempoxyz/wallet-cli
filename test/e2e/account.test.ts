@@ -9,7 +9,7 @@ import * as Env from './Env.ts'
 import * as Users from './Users.ts'
 
 describe('account', () => {
-  test("shows the account of a server key's user: its owner, and that it is configurable", async () => {
+  test("shows the account of a server key's user: its owner, and that it is configurable, also at a terminal", async () => {
     const home = Env.home()
     const { account } = await Users.login({
       fund: false,
@@ -28,6 +28,23 @@ describe('account', () => {
       signer: 'secp256k1',
       threshold: 1,
     })
+
+    const tty = await Cli.run(['wallet', 'account'], { env: { NO_COLOR: '1' }, home, tty: true })
+    const owner = run.json.owners[0].address as string
+    expect(tty.stdout.replace(account, '<account>').replace(owner, '<owner>'.padEnd(owner.length)))
+      .toMatchInlineSnapshot(`
+      "Address       <account>
+      Configurable  yes
+      Realm         default
+      Signer        secp256k1
+      Threshold     1
+      Network       local
+
+      Owners
+      ADDRESS                                     TYPE
+      <owner>                                     secp256k1
+      "
+    `)
   })
 
   test("shows the account of a passkey's user, which the device page upgraded, with the passkey as its owner", async () => {

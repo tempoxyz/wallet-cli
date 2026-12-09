@@ -6,6 +6,7 @@
 import { Cli, z } from 'incur'
 
 import * as Context from '../../../internal/Context.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Output from '../../../internal/Output.ts'
 import * as Transfer from '../../../internal/Transfer.ts'
 
@@ -19,6 +20,7 @@ export default Cli.command({
     from: z.string(),
     to: z.string().nullable(),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const result = await Transfer.status(context.network, c.args.hash)

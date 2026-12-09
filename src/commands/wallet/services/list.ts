@@ -13,6 +13,7 @@ export default Cli.command({
     refresh: z.boolean().default(false).describe('Fetch the directory, not the cached copy'),
   }),
   output: Services.schema.list,
+  render: Services.render,
   async run(c) {
     const { fetchedAt, services } = await Services.load({
       env: process.env,

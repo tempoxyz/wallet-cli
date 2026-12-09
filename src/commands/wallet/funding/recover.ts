@@ -10,6 +10,7 @@ import * as Bridge from '../../../internal/Bridge.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Errors from '../../../internal/Errors.ts'
 import * as Funding from '../../../internal/Funding.ts'
+import * as Human from '../../../internal/Human.ts'
 import * as Network from '../../../internal/Network.ts'
 
 export default Cli.command({
@@ -29,6 +30,7 @@ export default Cli.command({
         'completed: the USDC arrived. refunded: the tokens came back. pending: still in flight. action_required: contact Relay',
       ),
   }),
+  render: Human.render,
   async run(c) {
     const context = Context.from(c)
     const { env } = context
