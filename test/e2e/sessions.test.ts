@@ -315,8 +315,10 @@ describe('sessions', () => {
       status: 'active',
     })
 
-    // The import runs once, so a second list copies nothing again.
+    // The import runs once, so a second list copies nothing again, and leaves the file in place.
+    const written = Fs.statSync(file).ino
     const again = await Cli.run(['wallet', 'sessions', 'list'], { home })
+    expect(Fs.statSync(file).ino).toBe(written)
     expect(
       again.json.sessions.filter(
         (session: { channelId: string }) => session.channelId === channelId,

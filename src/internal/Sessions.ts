@@ -625,48 +625,55 @@ export async function importLegacy(env: NodeJS.ProcessEnv = process.env) {
   ].filter((file) => Fs.existsSync(file))
   if (candidates.length === 0) return 0
 
-  const file = read(env)
-  let copied = 0
   const { DatabaseSync } = await import('node:sqlite')
-  for (const candidate of candidates) {
-    const real = Fs.realpathSync(candidate)
-    if (file.imports.includes(real)) continue
-    try {
-      const db = new DatabaseSync(real, { readOnly: true })
+  // The lock covers the whole read and write, so a run that saves a channel meanwhile keeps it.
+  const release = Lock.acquire(`${path(env)}.lock`, { timeout: 10_000 })
+  try {
+    const file = read(env)
+    const imported = file.imports.length
+    let copied = 0
+    for (const candidate of candidates) {
+      const real = Fs.realpathSync(candidate)
+      if (file.imports.includes(real)) continue
       try {
-        for (const table of ['channels', 'sessions']) {
-          const columns = new Set(
-            (
-              db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as {
-                name: string
-              }[]
-            ).map((row) => row.name),
-          )
-          if (!columns.has('channel_id')) continue
-          for (const row of db.prepare(`SELECT * FROM ${table}`).all() as globalThis.Record<
-            string,
-            unknown
-          >[]) {
-            const record = legacyRecord(row)
-            if (!record) continue
-            if (file.sessions.some((other) => other.channelId.toLowerCase() === record.channelId))
-              continue
-            file.sessions.push(record)
-            copied++
+        const db = new DatabaseSync(real, { readOnly: true })
+        try {
+          for (const table of ['channels', 'sessions']) {
+            const columns = new Set(
+              (
+                db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as {
+                  name: string
+                }[]
+              ).map((row) => row.name),
+            )
+            if (!columns.has('channel_id')) continue
+            for (const row of db.prepare(`SELECT * FROM ${table}`).all() as globalThis.Record<
+              string,
+              unknown
+            >[]) {
+              const record = legacyRecord(row)
+              if (!record) continue
+              if (file.sessions.some((other) => other.channelId.toLowerCase() === record.channelId))
+                continue
+              file.sessions.push(record)
+              copied++
+            }
           }
+        } finally {
+          db.close()
         }
-      } finally {
-        db.close()
+        file.imports.push(real)
+      } catch (error) {
+        process.stderr.write(
+          `Warning: cannot copy the sessions of ${candidate}: ${(error as Error).message}. The CLI tries again on the next run.\n`,
+        )
       }
-      file.imports.push(real)
-    } catch (error) {
-      process.stderr.write(
-        `Warning: cannot copy the sessions of ${candidate}: ${(error as Error).message}. The CLI tries again on the next run.\n`,
-      )
     }
+    if (copied || file.imports.length !== imported) write(env, file)
+    return copied
+  } finally {
+    release()
   }
-  write(env, file)
-  return copied
 }
 
 /** Returns the record of a row of the earlier CLI's database, or `undefined` for a closed or malformed row. */
