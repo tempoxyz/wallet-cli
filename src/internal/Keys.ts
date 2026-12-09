@@ -107,10 +107,23 @@ export async function login(store: Store) {
   return (await list(store)).find((entry) => entry.kind === 'login')
 }
 
-/** Saves `entry`, in place of an entry of the same name or the same address. */
+/**
+ * Saves `entry`, in place of an entry of the same name or the same address. A login key replaces
+ * only the earlier login key, never another access key of its name.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, for a login key whose name another access key holds.
+ */
 export async function put(store: Store, entry: Entry) {
   await update(store, async () => {
     const entries = await list(store)
+    // Another run can create an access key of the name while a login waits for approval.
+    if (
+      entry.kind === 'login' &&
+      entries.some((other) => other.name === entry.name && other.kind !== 'login')
+    )
+      throw Errors.usage(
+        `An access key named "${entry.name}" exists, so the login saved nothing. Run \`tempo wallet login\` again with another --name.`,
+      )
     const others = entries.filter(
       (other) =>
         other.name !== entry.name &&
