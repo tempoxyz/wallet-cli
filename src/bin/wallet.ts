@@ -86,10 +86,14 @@ async function serve(argv: readonly string[]) {
     const key = (parsed as { key?: unknown }).key
     const pinned = (typeof key === 'string' ? key : undefined) ?? process.env.TEMPO_ACCESS_KEY
     const network = (parsed as { network?: unknown }).network
+    // The server resolves its network once, so a tool call that saves another default network
+    // cannot move a later call to another network's access key of the same name.
     if (pinned) {
+      const Network = await import('../internal/Network.ts')
       process.env[Globals.pinnedVariable] = pinned
-      process.env[Globals.pinnedNetworkVariable] =
-        (typeof network === 'string' ? network : undefined) ?? process.env.TEMPO_NETWORK ?? ''
+      process.env[Globals.pinnedNetworkVariable] = Network.resolve({
+        network: typeof network === 'string' ? network : undefined,
+      }).name
     }
   }
   const directory = new URL('../commands/wallet/', import.meta.url)

@@ -133,4 +133,39 @@ describe('mcp server', () => {
       server.kill()
     },
   )
+
+  test('keeps the network that it resolved at start when the saved network changes', async () => {
+    await Cli.run(['wallet', 'config', 'set', 'network', 'local', '--yes'], { home })
+    const server = Cli.start(['wallet', '--key', 'laptop', '--mcp'], {
+      env: { TEMPO_NETWORK: undefined },
+      home,
+      human: true,
+    })
+    const send = (message: object) => server.input(`${JSON.stringify(message)}\n`)
+    send({
+      id: 1,
+      jsonrpc: '2.0',
+      method: 'initialize',
+      params: {
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1' },
+        protocolVersion: '2024-11-05',
+      },
+    })
+    await server.waitFor(/"id":1/)
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    await Cli.run(['wallet', 'config', 'set', 'network', 'testnet', '--yes'], { home })
+    send({
+      id: 2,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { arguments: { arguments: {}, name: 'whoami' }, name: 'call_read_tool' },
+    })
+
+    const reply = await server.waitFor(/[^\n]*"id":2[^\n]*/)
+    server.kill()
+    await Cli.run(['wallet', 'config', 'unset', 'network', '--yes'], { home })
+
+    expect(reply[0]).toContain('\\"network\\":\\"local\\"')
+  })
 })

@@ -48,8 +48,9 @@ export function read(context: { globals?: unknown }): Globals {
   const network = process.env[pinnedNetworkVariable]
   if (pinned && globals.network !== undefined && globals.network !== network)
     throw Errors.usage(
-      `This MCP server signs only on ${network || 'its default network'}. Omit the network argument, or register another server with \`tempo wallet --network ${globals.network} mcp add\`.`,
+      `This MCP server signs only on ${network}. Omit the network argument, or register another server with \`tempo wallet --network ${globals.network} mcp add\`.`,
     )
+  if (pinned && network) return { ...globals, network }
   return globals
 }
 
