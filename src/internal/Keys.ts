@@ -54,7 +54,14 @@ export type Limit = {
 /** The part of a store that the named access keys use. */
 type Store = {
   getItem: (key: string) => Promise<unknown>
+  /** Holds a lock of `key` across processes while `fn` runs, as `Store.file` does. */
+  lock?: (<result>(key: string, fn: () => Promise<result>) => Promise<result>) | undefined
   setItem: (key: string, value: unknown) => Promise<void> | void
+}
+
+/** Runs the read and write of `fn` under the store's lock, so two runs never drop each other's access keys. */
+function update<result>(store: Store, fn: () => Promise<result>) {
+  return store.lock ? store.lock(item, fn) : fn()
 }
 
 /** The pattern that a name matches: 1 to 32 letters, digits, dots, dashes, or underscores. */
@@ -102,29 +109,33 @@ export async function login(store: Store) {
 
 /** Saves `entry`, in place of an entry of the same name or the same address. */
 export async function put(store: Store, entry: Entry) {
-  const entries = await list(store)
-  const others = entries.filter(
-    (other) =>
-      other.name !== entry.name &&
-      other.address.toLowerCase() !== entry.address.toLowerCase() &&
-      // One login key at a time: a new login replaces the earlier one's entry.
-      !(entry.kind === 'login' && other.kind === 'login'),
-  )
-  await store.setItem(item, [...others, entry])
+  await update(store, async () => {
+    const entries = await list(store)
+    const others = entries.filter(
+      (other) =>
+        other.name !== entry.name &&
+        other.address.toLowerCase() !== entry.address.toLowerCase() &&
+        // One login key at a time: a new login replaces the earlier one's entry.
+        !(entry.kind === 'login' && other.kind === 'login'),
+    )
+    await store.setItem(item, [...others, entry])
+  })
 }
 
 /** Removes the access key named `name`. Returns whether the store held it. */
-export async function remove(store: Store, options: { name: string }) {
-  const entries = await list(store)
-  const next = entries.filter((entry) => entry.name !== options.name)
-  if (next.length === entries.length) return false
-  await store.setItem(item, next)
-  return true
+export function remove(store: Store, options: { name: string }) {
+  return update(store, async () => {
+    const entries = await list(store)
+    const next = entries.filter((entry) => entry.name !== options.name)
+    if (next.length === entries.length) return false
+    await store.setItem(item, next)
+    return true
+  })
 }
 
 /** Removes every named access key. */
 export async function clear(store: Store) {
-  await store.setItem(item, [])
+  await update(store, async () => store.setItem(item, []))
 }
 
 /**
