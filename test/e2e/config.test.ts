@@ -38,6 +38,10 @@ describe('config get', () => {
     expect(run.exitCode).toBe(0)
     expect(run.json).toMatchInlineSnapshot(`
       {
+        "funding": {
+          "source": "default",
+          "value": "tempo",
+        },
         "max-spend": {
           "source": "default",
           "value": "10",
@@ -68,7 +72,7 @@ describe('config get', () => {
     const run = await Cli.run(['wallet', 'config'], { home: Env.home() })
 
     expect(run.exitCode).toBe(0)
-    expect(Object.keys(run.json)).toEqual(['max-spend', 'network', 'rpc-url'])
+    expect(Object.keys(run.json)).toEqual(['funding', 'max-spend', 'network', 'rpc-url'])
   })
 
   test('shows one setting, with --network as the flag source', async () => {
@@ -119,12 +123,12 @@ describe('config get', () => {
   })
 
   test('fails with E_USAGE for an unknown setting', async () => {
-    const run = await Cli.run(['wallet', 'config', 'get', 'funding'], { home: Env.home() })
+    const run = await Cli.run(['wallet', 'config', 'get', 'credits'], { home: Env.home() })
 
     expect(run.exitCode).toBe(2)
     expect(run.json).toMatchObject({
       code: 'E_USAGE',
-      message: 'Unknown setting "funding". Use one of: max-spend, network, rpc-url.',
+      message: 'Unknown setting "credits". Use one of: funding, max-spend, network, rpc-url.',
     })
   })
 
