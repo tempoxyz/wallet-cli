@@ -4,9 +4,9 @@
 // The node of tempoxyz/tempo.com-exp's stack, a commit of Tempo's main branch.
 export const node = process.env.TEMPO_NODE_IMAGE || 'ghcr.io/tempoxyz/tempo:sha-9634fed'
 
-// Tempo ID's main branch, which the `accounts` SDK of the catalog tracks.
+// Tempo ID's main branch at tempoxyz/id#1455, which stores the device grant's name of each access key.
 export const id =
-  process.env.TEMPO_ID_IMAGE || 'ghcr.io/tempoxyz/id-dev:e959f2e95604b6588af502b1778415c6203404de'
+  process.env.TEMPO_ID_IMAGE || 'ghcr.io/tempoxyz/id-dev:bea37697da6fe5116390386ea96cfc9b5772d150'
 
 export const api =
   process.env.TEMPO_API_IMAGE || 'ghcr.io/tempoxyz/api-dev:3fcea33b6c6f82bab5bcce9afb523b9ebbd7f449'

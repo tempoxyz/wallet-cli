@@ -66,7 +66,7 @@ export default Cli.command({
         const normalized = await Errors.normalize(error)
         if ((error as { reason?: string }).reason !== 'sign_not_permitted') throw normalized
         throw Errors.usage(
-          `Tempo ID revokes this access key only on its connections page. Open ${context.network.idUrl}/connections, and revoke ${entry.address}. Then run \`tempo wallet keys revoke ${entry.name} --local\`.`,
+          `Tempo ID revokes this access key only on its connections page. Open ${context.network.idUrl}/connections, and revoke ${entry.kind === 'login' ? entry.address : `"${entry.name}" (${entry.address})`}. Then run \`tempo wallet keys revoke ${entry.name} --local\`.`,
           {
             cta: [
               {

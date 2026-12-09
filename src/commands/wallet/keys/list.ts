@@ -27,8 +27,27 @@ export default Cli.command({
         name: z.string(),
         published: z.boolean().describe('Whether the chain registered the access key'),
         revoked: z.boolean(),
+        tempoId: z
+          .object({
+            device: z
+              .string()
+              .nullable()
+              .describe("The name on Tempo ID's connections page, or null for another flow"),
+            live: z.boolean().describe("Whether Tempo ID's connection lists the access key"),
+          })
+          .nullable()
+          .describe('How Tempo ID lists the access key, or null if Tempo ID did not answer'),
       }),
     ),
+    others: z
+      .array(
+        z.object({
+          address: z.string(),
+          device: z.string().nullable(),
+          expiresAt: z.string(),
+        }),
+      )
+      .describe("The live access keys of the CLI's connection that this machine does not hold"),
     network: z.string(),
     remotePayer: z
       .string()
@@ -40,10 +59,17 @@ export default Cli.command({
     const session = await Context.session(context)
     const accounts = await context.accounts()
     const store = accounts.config.store as never
-    const [entries, payer] = await Promise.all([
+    const [entries, payer, connection] = await Promise.all([
       Keys.list(store),
       RemotePayer.load(store, { account: Context.account(session), env: context.env }),
+      // The connection reads the names that the device grant gave each access key.
+      accounts.connection.get().catch(() => undefined),
     ])
+    const live = new Map(
+      (connection?.accessKeys ?? [])
+        .filter((entry) => entry.chainId === context.network.chainId)
+        .map((entry) => [entry.address.toLowerCase(), entry]),
+    )
 
     const states = await Promise.all(
       entries.map((entry) =>
@@ -78,8 +104,24 @@ export default Cli.command({
           name: entry.name,
           published: state?.published ?? false,
           revoked: state?.revoked ?? false,
+          tempoId: connection
+            ? {
+                device: live.get(entry.address.toLowerCase())?.device ?? null,
+                live: live.has(entry.address.toLowerCase()),
+              }
+            : null,
         }
       }),
+      others: [...live.values()]
+        .filter(
+          (entry) =>
+            !entries.some((local) => local.address.toLowerCase() === entry.address.toLowerCase()),
+        )
+        .map((entry) => ({
+          address: entry.address,
+          device: entry.device,
+          expiresAt: new Date(entry.expiresAt).toISOString(),
+        })),
       network: context.network.name,
       remotePayer: payer?.address ?? null,
     }

@@ -4,6 +4,8 @@
  * access key is approved on the real device page.
  * @module
  */
+import * as Os from 'node:os'
+
 import { privateKeyToAccount } from 'viem/accounts'
 
 import * as Cli from './Cli.ts'
@@ -98,6 +100,21 @@ describe('keys list', () => {
       published: false,
       revoked: false,
     })
+  })
+
+  test("shows each access key by the name on Tempo ID's connections page", async () => {
+    const run = await Cli.run(['wallet', 'keys', 'list'], { home })
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(
+      run.json.keys.map((key: { name: string; tempoId: unknown }) => [key.name, key.tempoId]),
+    ).toEqual([
+      // The SDK's device sign-in names the login key after the host, not after --name.
+      ['laptop', { device: Os.hostname().slice(0, 64), live: true }],
+      ['claude', { device: 'claude', live: true }],
+      ['remote', { device: 'remote', live: true }],
+    ])
+    expect(run.json.others).toEqual([])
   })
 
   test('keys without a subcommand lists the access keys too', async () => {
@@ -281,7 +298,7 @@ describe('keys revoke', () => {
     // Tempo ID signs with the account's cloud wallet only for a page of an app with `tempo-id:sign`.
     expect(run.exitCode).toBe(2)
     expect(run.json).toMatchObject({ code: 'E_USAGE' })
-    expect(run.json.message).toContain(`/connections, and revoke ${claude.address}`)
+    expect(run.json.message).toContain(`/connections, and revoke "claude" (${claude.address})`)
     expect(run.json.cta.commands.map((command: { command: string }) => command.command)).toEqual([
       'tempo wallet keys revoke claude --local',
       'tempo wallet logout --revoke',
