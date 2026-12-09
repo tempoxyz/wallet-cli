@@ -7,6 +7,7 @@
 import * as Crypto from 'node:crypto'
 import * as FsSync from 'node:fs'
 import * as Fs from 'node:fs/promises'
+import * as Os from 'node:os'
 import * as Path from 'node:path'
 
 import * as Config from './Config.ts'
@@ -505,8 +506,16 @@ async function legacy(context: Context.Context, options: { account: string; key:
   const id = Crypto.createHash('sha256')
     .update(JSON.stringify([options.account.toLowerCase(), context.network.chainId, options.key]))
     .digest('hex')
-  const file = Path.join(Config.home(context.env), 'wallet', 'idempotency', `${id}.json`)
-  const text = await Fs.readFile(file, 'utf8').catch(() => undefined)
+  // The earlier CLI wrote under the home directory whatever TEMPO_HOME named.
+  const homes = [...new Set([Config.home(context.env), Path.join(Os.homedir(), '.tempo')])]
+  const texts = await Promise.all(
+    homes.map((home) =>
+      Fs.readFile(Path.join(home, 'wallet', 'idempotency', `${id}.json`), 'utf8').catch(
+        () => undefined,
+      ),
+    ),
+  )
+  const text = texts.find((entry) => entry !== undefined)
   if (text === undefined) return
   const record = (() => {
     try {

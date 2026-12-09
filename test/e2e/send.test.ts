@@ -223,10 +223,10 @@ describe('send', () => {
   })
 
   test('refuses a key that the earlier CLI claimed, and sends nothing', async () => {
-    const dir = Path.join(home, 'wallet', 'idempotency')
-    Fs.mkdirSync(dir, { recursive: true })
     // The earlier CLI's record: one file per key, named for the account, the chain, and the key.
-    const legacy = (key: string, record: object) =>
+    const legacy = (key: string, record: object, root = home) => {
+      const dir = Path.join(root, 'wallet', 'idempotency')
+      Fs.mkdirSync(dir, { recursive: true })
       Fs.writeFileSync(
         Path.join(
           dir,
@@ -236,9 +236,12 @@ describe('send', () => {
         ),
         JSON.stringify({ created_at: Math.floor(Date.now() / 1000), key, ...record }),
       )
+    }
     const hash = `0x${'ab'.repeat(32)}`
     legacy('sent', { status: 'success', tx_hash: hash })
     legacy('sending', { status: 'submitting', tx_hash: null })
+    // The earlier CLI wrote under ~/.tempo whatever TEMPO_HOME named, and the test's HOME is its home.
+    legacy('home', { status: 'success', tx_hash: hash }, Path.join(home, '.tempo'))
     const before = await balance(home, 'alphaUSD')
     const send = (key: string) =>
       Cli.run(['wallet', 'send', '0.3', 'alphaUSD', recipient, '--idempotency-key', key, '--yes'], {
@@ -246,10 +249,12 @@ describe('send', () => {
       })
     const sent = await send('sent')
     const sending = await send('sending')
+    const other = await send('home')
 
     expect(sent.json).toMatchObject({ code: 'E_USAGE' })
     expect(sent.json.message).toContain(hash)
     expect(sending.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    expect(other.json).toMatchObject({ code: 'E_USAGE' })
     expect(await balance(home, 'alphaUSD')).toBe(before)
   })
 
