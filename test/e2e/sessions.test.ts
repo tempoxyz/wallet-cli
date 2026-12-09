@@ -199,6 +199,26 @@ describe('sessions', () => {
     expect(origin.exitCode).toBe(2)
   })
 
+  test('sync refuses an RPC URL of another chain, and keeps the channel it cannot read', async () => {
+    // The test opens a channel, so it gets its own user.
+    const home = Env.home()
+    await login(home)
+    const channelId = await open(home)
+    // The stand-in for Base serves another chain, which holds no such channel.
+    const run = await Cli.run(['wallet', 'sessions', 'sync'], {
+      env: { TEMPO_RPC_URL: 'http://127.0.0.1:18550' },
+      home,
+    })
+    const list = await Cli.run(['wallet', 'sessions', 'list'], { home })
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({ code: 'E_USAGE' })
+    expect(run.json.message).toContain('serves chain 31338, not chain 1337')
+    expect(list.json.sessions.map((session: { channelId: string }) => session.channelId)).toContain(
+      channelId,
+    )
+  })
+
   test('sync keeps a voucher that a request saves while it reads the chain', async () => {
     // The test raises the channel's voucher, so it gets its own user.
     const home = Env.home()

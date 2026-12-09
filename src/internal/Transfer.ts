@@ -5,6 +5,7 @@
  * @module
  */
 import * as Crypto from 'node:crypto'
+import * as FsSync from 'node:fs'
 import * as Fs from 'node:fs/promises'
 import * as Path from 'node:path'
 
@@ -201,9 +202,6 @@ export async function status(network: Network.Network, value: string) {
     throw Errors.from(
       'E_NETWORK',
       `The node did not return transaction ${hash}: ${describe(error).slice(0, 200)}`,
-      {
-        cause: error,
-      },
     )
   }
   throw Errors.from(
@@ -438,20 +436,22 @@ async function claim(
     result: null,
     status: 'submitting',
   }
-  // The lock keeps `prune` from deleting a claim that another run makes at the same time.
+  // The lock keeps `prune` from deleting a claim that another run makes at the same time. The work
+  // inside it is synchronous: an await would let a concurrent command of this process, such as an
+  // MCP call, wait on the lock and block the event loop that releases it.
   const release = Lock.acquire(Path.join(dir, '.lock'), { timeout: 10_000 })
   try {
-    await prune(dir)
+    prune(dir)
     // The exclusive create lets one of several runs with the same key claim it.
-    const handle = await Fs.open(path, 'wx', 0o600)
+    const fd = FsSync.openSync(path, 'wx', 0o600)
     try {
-      await handle.writeFile(JSON.stringify(entry, null, 2))
+      FsSync.writeFileSync(fd, JSON.stringify(entry, null, 2))
       // The claim reaches the disk before the transfer is sent, so a crash cannot lose it.
-      await handle.sync()
+      FsSync.fsyncSync(fd)
     } finally {
-      await handle.close()
+      FsSync.closeSync(fd)
     }
-    await syncDirectory(dir)
+    syncDirectory(dir)
     return { entry, path }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -499,20 +499,23 @@ async function save(path: string, entry: KeyRecord) {
 }
 
 /** Flushes the entries of the directory `dir` to disk. A platform without directory sync skips it. */
-async function syncDirectory(dir: string) {
-  const handle = await Fs.open(dir, 'r').catch(() => undefined)
-  if (!handle) return
-  await handle.sync().catch(() => undefined)
-  await handle.close()
+function syncDirectory(dir: string) {
+  try {
+    const fd = FsSync.openSync(dir, 'r')
+    try {
+      FsSync.fsyncSync(fd)
+    } catch {}
+    FsSync.closeSync(fd)
+  } catch {}
 }
 
 /** Deletes the records older than 30 days, so their keys are free again. */
-async function prune(dir: string) {
+function prune(dir: string) {
   const cutoff = Date.now() - recordDays * 86_400_000
-  for (const name of await Fs.readdir(dir)) {
+  for (const name of FsSync.readdirSync(dir)) {
     if (!name.endsWith('.json')) continue
     const file = Path.join(dir, name)
-    const stat = await Fs.stat(file).catch(() => undefined)
-    if (stat && stat.mtimeMs < cutoff) await Fs.rm(file, { force: true })
+    const stat = FsSync.statSync(file, { throwIfNoEntry: false })
+    if (stat && stat.mtimeMs < cutoff) FsSync.rmSync(file, { force: true })
   }
 }

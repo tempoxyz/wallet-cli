@@ -1,6 +1,7 @@
 /**
  * Lock files that serialize a read and a write of shared local state across processes. Each lock
- * file holds the ID of the process that holds it, so a lock that a dead process left behind clears.
+ * file holds the ID and the start time of the process that holds it, so a lock that a dead process
+ * left behind clears, also one of an earlier process with the same ID, such as PID 1 in a container.
  * @module
  */
 import * as Fs from 'node:fs'
@@ -16,16 +17,21 @@ import * as Errors from './Errors.ts'
  */
 export function acquire(file: string, options: { timeout: number }) {
   Fs.mkdirSync(Path.dirname(file), { mode: 0o700, recursive: true })
+  const owner = `${process.pid}:${Math.round(performance.timeOrigin)}:${crypto.randomUUID()}`
   const deadline = Date.now() + options.timeout
   for (;;) {
     try {
-      Fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 })
-      return () => Fs.rmSync(file, { force: true })
+      Fs.writeFileSync(file, owner, { flag: 'wx', mode: 0o600 })
+      return () => {
+        // A waiter that judged this lock stale may hold the file now, so only the owner removes it.
+        if (read(file) === owner) Fs.rmSync(file, { force: true })
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
     // A process that died while it held the lock leaves it behind.
-    if (!held(file)) Fs.rmSync(file, { force: true })
+    const content = read(file)
+    if (content !== undefined && !held(file, content)) reclaim(file, content)
     else if (Date.now() > deadline)
       throw Errors.from(
         'E_RUNTIME',
@@ -35,21 +41,45 @@ export function acquire(file: string, options: { timeout: number }) {
   }
 }
 
-/** Returns whether a live process holds the lock file `file`. */
-function held(file: string) {
-  const pid = (() => {
+/** Returns the content of the lock file `file`, or `undefined` without one. */
+function read(file: string) {
+  try {
+    return Fs.readFileSync(file, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Removes the stale lock file `file` whose content was `content`. The rename takes the file away
+ * atomically, so of several waiters only one removes it. A waiter that took a newer lock instead,
+ * which another waiter created meanwhile, puts it back.
+ */
+function reclaim(file: string, content: string) {
+  const moved = `${file}.${crypto.randomUUID()}.stale`
+  try {
+    Fs.renameSync(file, moved)
+  } catch {
+    return
+  }
+  if (read(moved) !== content)
     try {
-      return Number(Fs.readFileSync(file, 'utf8'))
-    } catch {
-      return undefined
-    }
-  })()
-  if (pid === undefined) return false
-  // The holder writes its ID right after it creates the file.
+      Fs.linkSync(moved, file)
+    } catch {}
+  Fs.rmSync(moved, { force: true })
+}
+
+/** Returns whether a live process holds the lock file `file` whose content is `content`. */
+function held(file: string, content: string) {
+  const [id, origin] = content.split(':')
+  const pid = Number(id)
+  // The holder writes its owner right after it creates the file.
   if (!Number.isSafeInteger(pid) || pid <= 0) {
     const modified = Fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
     return Date.now() - modified < 5_000
   }
+  // A lock with this process's ID holds only if this process took it, not an earlier one.
+  if (pid === process.pid) return origin === String(Math.round(performance.timeOrigin))
   try {
     process.kill(pid, 0)
     return true

@@ -356,16 +356,20 @@ export type Chain = {
 /**
  * Reads the chain's state of each record, and the channel reserve's grace period, in one batch.
  * A failed read of one channel yields `undefined` for it.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, when the RPC URL serves another chain than the network.
+ *   A channel absent from that chain would read as finalized, and lose its record.
  */
 export async function onChain(network: Network.Network, records: readonly Record[]) {
-  const [client, { Abis, Actions, Addresses }, { SessionLegacy }, { readContract }] =
+  const [client, { Abis, Actions, Addresses }, { SessionLegacy }, { getChainId, readContract }] =
     await Promise.all([
       Rpc.client(network),
       import('viem/tempo'),
       import('mppx/tempo'),
       import('viem/actions'),
     ])
-  const [gracePeriod, ...states] = await Promise.all([
+  const [served, gracePeriod, ...states] = await Promise.all([
+    getChainId(client).catch(() => undefined),
     readContract(client, {
       abi: Abis.tip20ChannelReserve,
       address: Addresses.tip20ChannelReserve,
@@ -402,6 +406,10 @@ export async function onChain(network: Network.Network, records: readonly Record
       }
     }),
   ])
+  if (served !== undefined && served !== network.chainId)
+    throw Errors.usage(
+      `The RPC URL of ${network.name} serves chain ${served}, not chain ${network.chainId}. Set an RPC URL of ${network.name}, then try again.`,
+    )
   return { gracePeriod, states }
 }
 
@@ -483,9 +491,7 @@ export async function closeCooperatively(client: Signer, record: Record) {
   const probe = await fetch(record.requestUrl, {
     headers: { 'accept-payment': 'tempo/session' },
   }).catch((error: unknown) => {
-    throw Errors.from('E_NETWORK', `Cannot reach ${record.origin}: ${(error as Error).message}.`, {
-      cause: error,
-    })
+    throw Errors.from('E_NETWORK', `Cannot reach ${record.origin}: ${(error as Error).message}.`)
   })
   if (probe.status !== 402)
     throw Errors.from(
