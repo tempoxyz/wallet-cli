@@ -71,6 +71,13 @@ export default Cli.command({
         'The session ended, so logout cannot revoke the access keys, and removes none.',
       )
 
+    // The private keys leave this machine for good, and a session they opened can then close only
+    // through its service. The revocation asks below instead.
+    if (!c.options.revoke && entries.length)
+      await Process.confirm(
+        `Remove the access keys ${entries.map((entry) => entry.name).join(', ')} from this machine? They stay valid on chain until Tempo ID revokes them.`,
+        { yes: c.options.yes },
+      )
     const result = await (async () => {
       if (!c.options.revoke || !session) return { remaining: [], revoked: [] }
       await Process.confirm(

@@ -125,8 +125,11 @@ describe('logout', () => {
   test('ends the session and removes the access keys', async () => {
     const home = Env.home()
     await Users.login({ fund: false, home, name: 'laptop' })
-    const run = await Cli.run(['wallet', 'logout'], { home })
+    const unconfirmed = await Cli.run(['wallet', 'logout'], { home })
+    const run = await Cli.run(['wallet', 'logout', '--yes'], { home })
 
+    expect(unconfirmed.exitCode).toBe(2)
+    expect(unconfirmed.json.message).toMatch(/Remove the access keys laptop .* Pass --yes/)
     expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'], revoked: [] })
     const after = await Cli.run(['wallet', 'whoami'], { home })
     expect(after.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
@@ -172,7 +175,7 @@ describe('logout', () => {
       status: 'pending',
       userCode: second.json.userCode,
     })
-    await Cli.run(['wallet', 'logout'], { home })
+    await Cli.run(['wallet', 'logout', '--yes'], { home })
   })
 
   test('cancels a pending login, so its approval signs nothing in', async () => {
@@ -188,7 +191,7 @@ describe('logout', () => {
         return false
       }
     }
-    await Cli.run(['wallet', 'logout'], { home })
+    await Cli.run(['wallet', 'logout', '--yes'], { home })
 
     await expect.poll(alive).toBe(false)
     expect(Fs.existsSync(file)).toBe(false)
