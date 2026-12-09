@@ -12,6 +12,7 @@ import * as Path from 'node:path'
 
 import * as Authorization from './Authorization.ts'
 import * as Config from './Config.ts'
+import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
 
 /** The store item that holds the addresses of the access keys that this CLI copied, in lowercase. */
@@ -45,14 +46,19 @@ export function path(env: NodeJS.ProcessEnv) {
 
 /**
  * Returns the values of the earlier CLI's store, by name without the `tempo-cli.` prefix. Returns
- * none without the file, and for a file that is no JSON object.
+ * none without the file.
+ *
+ * @throws {Errors.CliError} With `E_RUNTIME`, for a file that the CLI cannot read, or that is no
+ *   JSON object.
  */
 export async function read(env: NodeJS.ProcessEnv): Promise<Record<string, unknown>> {
+  const file = path(env)
   const text = (() => {
     try {
-      return Fs.readFileSync(path(env), 'utf8')
-    } catch {
-      return undefined
+      return Fs.readFileSync(file, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw unreadable(file)
     }
   })()
   if (text === undefined) return {}
@@ -64,7 +70,7 @@ export async function read(env: NodeJS.ProcessEnv): Promise<Record<string, unkno
       return undefined
     }
   })()
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw unreadable(file)
   return Object.fromEntries(
     Object.entries(value)
       .filter(([name]) => name.startsWith('tempo-cli.'))
@@ -129,6 +135,9 @@ export declare namespace importKeys {
 /**
  * Returns the remote payer of `account` in the earlier CLI's store, in the shape of this CLI's
  * remote payers, or `undefined` without one.
+ *
+ * @throws {Errors.CliError} With `E_RUNTIME`, for a store that the CLI cannot read, which can hold
+ *   the payer. A new payer in its place would hide the payer's key.
  */
 export async function remotePayer(env: NodeJS.ProcessEnv, account: `0x${string}`) {
   if (!Fs.existsSync(path(env))) return undefined
@@ -146,6 +155,14 @@ export async function remotePayer(env: NodeJS.ProcessEnv, account: `0x${string}`
   if (!payer?.address || !privateKey) return undefined
   // The earlier CLI saved the time in seconds.
   return { address: payer.address, createdAt: (payer.createdAt ?? 0) * 1000, privateKey }
+}
+
+/** Returns the error of the earlier CLI's store `file` that the CLI cannot read. */
+function unreadable(file: string) {
+  return Errors.from(
+    'E_RUNTIME',
+    `${file} is no store that the CLI can read. It may hold the key of a remote payer, so restore it from a copy, and do not delete it.`,
+  )
 }
 
 /**

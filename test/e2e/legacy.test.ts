@@ -12,6 +12,7 @@ import { Address, Base64, Hex, Json, PublicKey } from 'ox'
 import { KeyAuthorization } from 'ox/tempo'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 
+import * as Mpp from '../stack/Mpp.ts'
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
 import * as Users from './Users.ts'
@@ -223,5 +224,28 @@ describe("the earlier CLI's store", () => {
 
     expect(stranger.account).not.toBe(login.account)
     expect(keys).toEqual([])
+  })
+
+  test('creates no remote payer while the store cannot be read, since it can hold the payer', async () => {
+    const other = Env.home()
+    await Users.login({ fund: false, home: other })
+    const file = Path.join(other, 'wallet', 'store.json')
+    Fs.mkdirSync(Path.dirname(file), { recursive: true })
+    Fs.writeFileSync(file, '{"tempo-cli.remotePayers":')
+    const server = await Mpp.start()
+    const run = await Cli.run(['request', server.url('/evm')], {
+      env: { TEMPO_FUNDING: 'tempo' },
+      home: other,
+    }).finally(() => server.close())
+    const { run: list } = await copied(other)
+
+    expect(run.exitCode).toBe(1)
+    expect(JSON.parse(run.stderr.slice(run.stderr.indexOf('{')))).toMatchObject({
+      code: 'E_RUNTIME',
+      message: `${file} is no store that the CLI can read. It may hold the key of a remote payer, so restore it from a copy, and do not delete it.`,
+    })
+    // A read-only command reads on, and shows that no payer took the place of the earlier one.
+    expect(list.json.remotePayer).toBeNull()
+    expect(Fs.existsSync(Path.join(other, 'id', 'remote-payers.json'))).toBe(false)
   })
 })

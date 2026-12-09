@@ -71,7 +71,8 @@ export async function load(store: Store, options: load.Options): Promise<Payer |
   const earlier = saved
     ? undefined
     : (read(legacy(options.env)).payers[key] ??
-      (await Legacy.remotePayer(options.env, options.account)))
+      // A read-only command reads on without the earlier CLI's store. `ensure` refuses instead.
+      (await Legacy.remotePayer(options.env, options.account).catch(() => undefined)))
   const entry = saved ?? earlier
   if (!entry) return undefined
   if (earlier) {
@@ -101,7 +102,7 @@ export declare namespace load {
  * a new payer before the store does.
  *
  * @throws {Errors.CliError} The errors of {@link load}, and `E_RUNTIME` when another process holds
- *   the lock for 10 seconds.
+ *   the lock for 10 seconds, or for an earlier CLI's store that the CLI cannot read.
  */
 export async function ensure(store: Store, options: load.Options): Promise<Payer> {
   const loaded = await load(store, options)
@@ -113,6 +114,8 @@ export async function ensure(store: Store, options: load.Options): Promise<Payer
     // Another process may have created the payer while this one waited.
     const raced = await load(store, options)
     if (raced) return raced
+    // An earlier CLI's store that the CLI cannot read can hold the payer, and a new one would hide its key.
+    await Legacy.read(options.env)
 
     const { generatePrivateKey, privateKeyToAccount } = await import('viem/accounts')
     const privateKey = generatePrivateKey()
