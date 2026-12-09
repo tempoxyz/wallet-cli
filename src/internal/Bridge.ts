@@ -515,7 +515,9 @@ export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Optio
     }
     // A status that the route could not report counts as a bridge that can still deliver.
     if (!spend) throw inFlight(earlier.attemptId)
-    claimed += BigInt(earlier.requirement.amount)
+    // The earlier payment needs only the share of its amount that its bridge does not deliver.
+    const share = BigInt(earlier.requirement.amount) - found.request.amountOut
+    claimed += share > 0n ? share : 0n
     pending ??= earlier.attemptId
   }
   if (spend && pending && spend.held - claimed < spend.amount) throw inFlight(pending)

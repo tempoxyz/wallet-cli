@@ -171,8 +171,8 @@ describe('request --funding auto', () => {
     // The payer holds 0.03 USDC, less than the 1 USDC that the earlier payment needs.
     earlier('1000000')
     const refused = await pay()
-    // The 0.01 USDC that the earlier payment needs leaves enough for this one.
-    earlier('10000')
+    // The earlier payment of 0.025 USDC needs only the 0.015 that its bridge of 0.01 does not deliver.
+    earlier('25000')
     const paid = await pay()
     // The bridge of this same request funds it, as on a rerun after a timeout.
     earlier(
