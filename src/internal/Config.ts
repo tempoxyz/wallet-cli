@@ -11,6 +11,7 @@ import * as Os from 'node:os'
 import * as Path from 'node:path'
 
 import * as Errors from './Errors.ts'
+import * as Lock from './Lock.ts'
 import * as Process from './Process.ts'
 
 /** The saved settings. */
@@ -294,9 +295,21 @@ export async function save(options: save.Options): Promise<Config> {
     await Process.confirm(`${message} Continue?`)
   }
 
-  const next = change(config, { name, network, value })
-  write(next, { env })
-  return next
+  // The prompt can wait while another process saves a setting, so the write rereads the file and
+  // changes only this setting.
+  const release = Lock.acquire(`${path(env)}.lock`, { timeout: 5_000 })
+  try {
+    const latest = read({ env })
+    const now =
+      name === 'rpc-url' ? latest.rpcUrls?.[network ?? 'mainnet'] : latest[settings[name].field]
+    if (now !== current)
+      throw Errors.usage(`Another process changed ${name} meanwhile. Run the command again.`)
+    const next = change(latest, { name, network, value })
+    write(next, { env })
+    return next
+  } finally {
+    release()
+  }
 }
 
 export declare namespace save {
