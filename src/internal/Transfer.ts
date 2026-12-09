@@ -419,6 +419,7 @@ async function claim(
 ): Promise<{ entry: KeyRecord; path: string } | { result: Result }> {
   if (options.key.length === 0 || options.key.length > 255)
     throw Errors.usage('The idempotency key must be 1 to 255 characters.')
+  await legacy(context, options)
   const dir = Path.join(Config.home(context.env), 'idempotency')
   await Fs.mkdir(dir, { mode: 0o700, recursive: true })
 
@@ -490,6 +491,54 @@ async function claim(
           ],
         }
       : {},
+  )
+}
+
+/**
+ * Refuses a key that the earlier CLI claimed within its 30-day retention, in
+ * `wallet/idempotency`, so an upgrade never sends its transfer again.
+ *
+ * @throws {Errors.CliError} With `E_USAGE` for a key whose transfer the earlier CLI sent, and
+ *   `E_PAYMENT_OUTCOME_UNKNOWN` for one without a recorded outcome.
+ */
+async function legacy(context: Context.Context, options: { account: string; key: string }) {
+  const id = Crypto.createHash('sha256')
+    .update(JSON.stringify([options.account.toLowerCase(), context.network.chainId, options.key]))
+    .digest('hex')
+  const file = Path.join(Config.home(context.env), 'wallet', 'idempotency', `${id}.json`)
+  const text = await Fs.readFile(file, 'utf8').catch(() => undefined)
+  if (text === undefined) return
+  const record = (() => {
+    try {
+      return JSON.parse(text) as { created_at?: unknown; status?: unknown; tx_hash?: unknown }
+    } catch {
+      return {}
+    }
+  })()
+  const createdAt = typeof record.created_at === 'number' ? record.created_at * 1000 : Date.now()
+  if (createdAt < Date.now() - 30 * 86_400_000) return
+
+  const hash = typeof record.tx_hash === 'string' ? record.tx_hash : undefined
+  const cta = hash
+    ? {
+        cta: [
+          {
+            command: Network.command(context.network, `tx status ${hash}`),
+            description: 'Show the transaction',
+          },
+        ],
+      }
+    : {}
+  if (record.status === 'success' && hash)
+    throw Errors.from(
+      'E_USAGE',
+      `The earlier CLI sent the transfer of the idempotency key "${options.key}" as transaction ${hash}. Use a new key for a new transfer.`,
+      cta,
+    )
+  throw Errors.from(
+    'E_PAYMENT_OUTCOME_UNKNOWN',
+    `The earlier CLI may have sent the transfer of the idempotency key "${options.key}"${hash ? ` as transaction ${hash}` : ''}, but its outcome is not recorded. Check the balance before you retry with a new key.`,
+    cta,
   )
 }
 

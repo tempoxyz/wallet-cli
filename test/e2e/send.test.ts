@@ -222,6 +222,37 @@ describe('send', () => {
     expect(Number(await balance(home, 'alphaUSD'))).toBeCloseTo(before - 0.5, 2)
   })
 
+  test('refuses a key that the earlier CLI claimed, and sends nothing', async () => {
+    const dir = Path.join(home, 'wallet', 'idempotency')
+    Fs.mkdirSync(dir, { recursive: true })
+    // The earlier CLI's record: one file per key, named for the account, the chain, and the key.
+    const legacy = (key: string, record: object) =>
+      Fs.writeFileSync(
+        Path.join(
+          dir,
+          `${Crypto.createHash('sha256')
+            .update(JSON.stringify([account.toLowerCase(), 1337, key]))
+            .digest('hex')}.json`,
+        ),
+        JSON.stringify({ created_at: Math.floor(Date.now() / 1000), key, ...record }),
+      )
+    const hash = `0x${'ab'.repeat(32)}`
+    legacy('sent', { status: 'success', tx_hash: hash })
+    legacy('sending', { status: 'submitting', tx_hash: null })
+    const before = await balance(home, 'alphaUSD')
+    const send = (key: string) =>
+      Cli.run(['wallet', 'send', '0.3', 'alphaUSD', recipient, '--idempotency-key', key, '--yes'], {
+        home,
+      })
+    const sent = await send('sent')
+    const sending = await send('sending')
+
+    expect(sent.json).toMatchObject({ code: 'E_USAGE' })
+    expect(sent.json.message).toContain(hash)
+    expect(sending.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    expect(await balance(home, 'alphaUSD')).toBe(before)
+  })
+
   test('refuses an empty --idempotency-key, and sends nothing', async () => {
     const before = await balance(home, 'alphaUSD')
     const run = await Cli.run(
