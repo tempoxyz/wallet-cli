@@ -9,6 +9,12 @@ import * as Path from 'node:path'
 
 import * as Errors from './Errors.ts'
 
+/** How often a holder renews its lock file, in milliseconds. */
+const renewal = 60_000
+
+/** The age after which a lock of another PID namespace is stale, in milliseconds. */
+const stale = 600_000
+
 /**
  * Creates the lock file `file` with this process's ID, and waits while a live process holds it.
  * Returns the function that removes it.
@@ -22,7 +28,16 @@ export function acquire(file: string, options: { timeout: number }) {
   for (;;) {
     try {
       Fs.writeFileSync(file, owner, { flag: 'wx', mode: 0o600 })
+      // A waiter in another PID namespace judges the lock by its age, so a long section, such as a
+      // paid stream, renews it.
+      const timer = setInterval(() => {
+        try {
+          if (read(file) === owner) Fs.utimesSync(file, new Date(), new Date())
+        } catch {}
+      }, renewal)
+      timer.unref()
       return () => {
+        clearInterval(timer)
         // A waiter that judged this lock stale may hold the file now, so only the owner removes it.
         if (read(file) === owner) Fs.rmSync(file, { force: true })
       }
@@ -92,8 +107,8 @@ function held(file: string, content: string) {
   // The holder writes its owner right after it creates the file.
   if (!Number.isSafeInteger(pid) || pid <= 0) return age() < 5_000
   // Another PID namespace, such as another container on the same home, hides its PIDs, so its lock
-  // holds until it is older than any locked section.
-  if (space !== namespace()) return age() < 600_000
+  // holds while its holder renews it.
+  if (space !== namespace()) return age() < stale
   // A lock with this process's ID holds only if this process took it, not an earlier one.
   if (pid === process.pid) return origin === String(Math.round(performance.timeOrigin))
   try {
