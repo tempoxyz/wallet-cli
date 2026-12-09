@@ -6,12 +6,10 @@ name: Preview
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
-# Each run on main updates the release, so main runs queue and the newest commit publishes last.
-# A manual run on another branch queues apart, so it cannot replace a pending main run.
+# Each run updates the release, so runs queue and the newest commit publishes last.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
@@ -77,8 +75,6 @@ jobs:
 
   publish:
     name: Publish preview
-    # A manual run on another branch builds, but publishes nothing.
-    if: github.ref == 'refs/heads/main'
     needs: [build]
     permissions:
       contents: write
@@ -121,9 +117,9 @@ jobs:
 
           Set \`TEMPO_HOME\` to another folder, such as \`~/.tempo-preview\`, to keep the preview's session and access keys apart.
           EOF
+          # The tag stays where the first preview created it: GITHUB_TOKEN cannot move a ref across
+          # a change to a workflow file. The title and the notes name the commit instead.
           if gh release view preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/preview" \
-              -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release upload preview artifacts/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit preview --repo "$GITHUB_REPOSITORY" \
               --title "Preview (${SHORT})" --notes-file notes.md --prerelease --latest=false
