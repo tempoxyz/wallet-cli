@@ -26,6 +26,15 @@ allowBuilds:
   ssh2: false
 
 minimumReleaseAge: 1440
+
+# Patched releases of transitive dependencies with advisories: testcontainers' archiver pulls glob,
+# minimatch, and tar, and vitest pulls tinypool.
+overrides:
+  glob@<14.0.6: 14.0.6
+  minimatch@<11.0.8: 11.0.8
+  tar@<7.5.22: 7.5.22
+  tinypool@<2.1.2: 2.1.2
+
 trustPolicy: no-downgrade
 
 # `accounts` publishes each commit of its main branch, and the CLI tracks Tempo ID's current SDK.
