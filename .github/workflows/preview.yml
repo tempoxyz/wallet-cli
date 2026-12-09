@@ -1,0 +1,124 @@
+name: Preview
+
+# Every commit on main replaces the `preview` prerelease with its binaries, so the download URLs
+# stay the same: https://github.com/tempoxyz/wallet-cli/releases/download/preview/<binary>.
+# Pull requests build no preview.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Each run replaces the release, so runs queue and the newest commit publishes last.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.suffix }})
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, suffix: linux-amd64 }
+          - { os: ubuntu-24.04-arm, suffix: linux-arm64 }
+          - { os: macos-latest, suffix: darwin-arm64 }
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: tempoxyz/gh-actions/vendor/pnpm/action-setup@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build binaries
+        run: pnpm binary --suffix "${{ matrix.suffix }}" --output artifacts
+
+      - name: Smoke test binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for BIN in artifacts/*; do "./$BIN" --version; done
+
+      - name: Generate sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          for BIN in artifacts/*; do
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$BIN" > "$BIN.sha256"
+            else
+              shasum -a 256 "$BIN" > "$BIN.sha256"
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-${{ matrix.suffix }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish preview
+    needs: [build]
+    permissions:
+      contents: write
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: artifacts
+          pattern: preview-*
+
+      # The prerelease never becomes the latest release, so the `tempo` launcher keeps installing
+      # the tagged releases.
+      - name: Replace the preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHORT="${GITHUB_SHA::7}"
+          gh release delete preview --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
+          cat > notes.md <<EOF
+          A preview of \`main\` at ${GITHUB_SHA}. It is not a release, and the next commit on main replaces it.
+
+          Download the binary of your platform, and run it in place of \`tempo wallet\` or \`tempo request\`:
+
+          \`\`\`sh
+          curl -fL -o tempo-wallet https://github.com/${GITHUB_REPOSITORY}/releases/download/preview/tempo-wallet-darwin-arm64
+          chmod +x tempo-wallet
+          ./tempo-wallet --help
+          \`\`\`
+
+          Set \`TEMPO_HOME\` to another folder, such as \`~/.tempo-preview\`, to keep the preview's session and access keys apart.
+          EOF
+          gh release create preview artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --latest=false \
+            --title "Preview (${SHORT})" \
+            --notes-file notes.md
+
+permissions: {}
