@@ -9,6 +9,7 @@ import { Cli, z } from 'incur'
 import * as Context from '../../internal/Context.ts'
 import * as Errors from '../../internal/Errors.ts'
 import * as Fund from '../../internal/Fund.ts'
+import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
 
 export default Cli.command({
@@ -61,7 +62,11 @@ export default Cli.command({
     const context = Context.from(c)
     const account = Context.account(await Context.session(context))
     const base = { account, network: context.network.name }
-    const cta = { commands: [{ command: 'balance', description: 'Show the balances' }] }
+    const cta = {
+      commands: [
+        { command: Network.command(context.network, 'balance'), description: 'Show the balances' },
+      ],
+    }
 
     if (context.network.name === 'mainnet') {
       const url = Fund.url(context.network, {

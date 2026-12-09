@@ -59,7 +59,9 @@ describe('fund', () => {
     expect(plain.json).toEqual({
       account,
       cta: {
-        commands: [{ command: 'tempo wallet balance', description: 'Show the balances' }],
+        commands: [
+          { command: 'tempo wallet balance --network mainnet', description: 'Show the balances' },
+        ],
         description: 'Suggested command:',
       },
       network: 'mainnet',
