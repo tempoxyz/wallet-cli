@@ -245,6 +245,19 @@ describe('send', () => {
     // An expired record of the key in TEMPO_HOME, and a live one under ~/.tempo.
     legacy('shadow', { created_at: 1, status: 'success', tx_hash: hash })
     legacy('shadow', { status: 'success', tx_hash: hash }, Path.join(home, '.tempo'))
+    // A record that holds JSON null in TEMPO_HOME, and a live one under ~/.tempo.
+    legacy('null', { status: 'success', tx_hash: hash }, Path.join(home, '.tempo'))
+    Fs.writeFileSync(
+      Path.join(
+        home,
+        'wallet',
+        'idempotency',
+        `${Crypto.createHash('sha256')
+          .update(JSON.stringify([account.toLowerCase(), 1337, 'null']))
+          .digest('hex')}.json`,
+      ),
+      'null',
+    )
     const before = await balance(home, 'alphaUSD')
     const send = (key: string) =>
       Cli.run(['wallet', 'send', '0.3', 'alphaUSD', recipient, '--idempotency-key', key, '--yes'], {
@@ -254,12 +267,15 @@ describe('send', () => {
     const sending = await send('sending')
     const other = await send('home')
     const shadow = await send('shadow')
+    const malformed = await send('null')
 
     expect(sent.json).toMatchObject({ code: 'E_USAGE' })
     expect(sent.json.message).toContain(hash)
     expect(sending.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
     expect(other.json).toMatchObject({ code: 'E_USAGE' })
     expect(shadow.json).toMatchObject({ code: 'E_USAGE' })
+    expect(malformed.json).toMatchObject({ code: 'E_USAGE' })
+    expect(malformed.json.message).toContain(hash)
     expect(await balance(home, 'alphaUSD')).toBe(before)
   })
 

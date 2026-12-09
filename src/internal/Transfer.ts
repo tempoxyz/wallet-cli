@@ -520,8 +520,12 @@ async function legacy(context: Context.Context, options: { account: string; key:
   const records = texts
     .filter((text) => text !== undefined)
     .map((text) => {
+      // A malformed record reads as a claim of unknown outcome.
       try {
-        return JSON.parse(text) as { created_at?: unknown; status?: unknown; tx_hash?: unknown }
+        const value: unknown = JSON.parse(text)
+        return typeof value === 'object' && value !== null
+          ? (value as { created_at?: unknown; status?: unknown; tx_hash?: unknown })
+          : {}
       } catch {
         return {}
       }
