@@ -83,6 +83,20 @@ describe('transfer', () => {
     })
   })
 
+  test('--mach refuses the options of a token transfer, which it would not use', async () => {
+    const run = await Cli.run(
+      ['wallet', 'transfer', '--mach', '--idempotency-key', 'k1', '--memo', 'invoice-42'],
+      { home: Env.home() },
+    )
+
+    expect(run.exitCode).toBe(2)
+    expect(run.json).toMatchObject({
+      code: 'E_USAGE',
+      message:
+        '--mach pays only the MPP challenge, so it takes no --idempotency-key, --memo. Remove them, or run `tempo wallet send` for a token transfer.',
+    })
+  })
+
   test('--mach --dry-run previews the charge of a challenge, and of a captured response', async () => {
     const home = Env.home()
     const header = await challenge('1500000')

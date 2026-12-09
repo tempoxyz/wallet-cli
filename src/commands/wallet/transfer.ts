@@ -72,6 +72,19 @@ export default Cli.command({
       )
 
     if (options.mach) {
+      // A MACH payment pays only the challenge, so a token transfer's input would pass unused.
+      const unused = [
+        ...(Object.values(c.args).some((value) => value !== undefined)
+          ? ['<amount> <token> <to>']
+          : []),
+        ...(options.feeToken === undefined ? [] : ['--fee-token']),
+        ...(options.idempotencyKey === undefined ? [] : ['--idempotency-key']),
+        ...(options.memo === undefined ? [] : ['--memo']),
+      ]
+      if (unused.length)
+        throw Errors.usage(
+          `--mach pays only the MPP challenge, so it takes no ${unused.join(', ')}. Remove them, or run \`tempo wallet send\` for a token transfer.`,
+        )
       const { pay } = await import('../../internal/request/Challenge.ts')
       return pay(c, {
         challenge: options.mppChallenge,
