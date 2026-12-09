@@ -242,6 +242,9 @@ describe('send', () => {
     legacy('sending', { status: 'submitting', tx_hash: null })
     // The earlier CLI wrote under ~/.tempo whatever TEMPO_HOME named, and the test's HOME is its home.
     legacy('home', { status: 'success', tx_hash: hash }, Path.join(home, '.tempo'))
+    // An expired record of the key in TEMPO_HOME, and a live one under ~/.tempo.
+    legacy('shadow', { created_at: 1, status: 'success', tx_hash: hash })
+    legacy('shadow', { status: 'success', tx_hash: hash }, Path.join(home, '.tempo'))
     const before = await balance(home, 'alphaUSD')
     const send = (key: string) =>
       Cli.run(['wallet', 'send', '0.3', 'alphaUSD', recipient, '--idempotency-key', key, '--yes'], {
@@ -250,11 +253,13 @@ describe('send', () => {
     const sent = await send('sent')
     const sending = await send('sending')
     const other = await send('home')
+    const shadow = await send('shadow')
 
     expect(sent.json).toMatchObject({ code: 'E_USAGE' })
     expect(sent.json.message).toContain(hash)
     expect(sending.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
     expect(other.json).toMatchObject({ code: 'E_USAGE' })
+    expect(shadow.json).toMatchObject({ code: 'E_USAGE' })
     expect(await balance(home, 'alphaUSD')).toBe(before)
   })
 

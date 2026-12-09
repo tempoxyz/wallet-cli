@@ -515,17 +515,26 @@ async function legacy(context: Context.Context, options: { account: string; key:
       ),
     ),
   )
-  const text = texts.find((entry) => entry !== undefined)
-  if (text === undefined) return
-  const record = (() => {
-    try {
-      return JSON.parse(text) as { created_at?: unknown; status?: unknown; tx_hash?: unknown }
-    } catch {
-      return {}
-    }
-  })()
-  const createdAt = typeof record.created_at === 'number' ? record.created_at * 1000 : Date.now()
-  if (createdAt < Date.now() - 30 * 86_400_000) return
+  // Each home keeps its own record, so an expired record in one home cannot hide a live one in the
+  // other. A sent record outranks one of unknown outcome.
+  const records = texts
+    .filter((text) => text !== undefined)
+    .map((text) => {
+      try {
+        return JSON.parse(text) as { created_at?: unknown; status?: unknown; tx_hash?: unknown }
+      } catch {
+        return {}
+      }
+    })
+    .filter((record) => {
+      const createdAt =
+        typeof record.created_at === 'number' ? record.created_at * 1000 : Date.now()
+      return createdAt >= Date.now() - 30 * 86_400_000
+    })
+  const record =
+    records.find((entry) => entry.status === 'success' && typeof entry.tx_hash === 'string') ??
+    records[0]
+  if (!record) return
 
   const hash = typeof record.tx_hash === 'string' ? record.tx_hash : undefined
   const cta = hash
