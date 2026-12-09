@@ -1,64 +1,63 @@
 {
-  "name": "wallet-cli",
+  "scripts": {
+    "binary": "node scripts/binary.ts",
+    "build": "zile",
+    "changelog:notes": "node scripts/changelog.ts notes",
+    "changelog:validate": "node scripts/changelog.ts validate",
+    "changelog:version": "node scripts/changelog.ts version",
+    "check": "vp check --fix",
+    "check:types": "tsc",
+    "dev": "zile dev",
+    "postinstall": "zile dev",
+    "proof": "node scripts/proof.ts",
+    "stack": "node scripts/stack.ts",
+    "test": "vp test",
+    "uphill": "uphill"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "bun": "catalog:",
+    "playwright": "catalog:",
+    "prool": "catalog:",
+    "testcontainers": "catalog:",
+    "typescript": "catalog:",
+    "uphill": "catalog:",
+    "vite-plus": "catalog:",
+    "zile": "catalog:"
+  },
+  "name": "tempo-wallet",
+  "type": "module",
   "version": "0.17.0",
   "private": true,
-  "description": "Tempo wallet and request CLI extension package",
-  "homepage": "https://github.com/tempoxyz/wallet-cli#readme",
-  "bugs": {
-    "url": "https://github.com/tempoxyz/wallet-cli/issues"
-  },
+  "description": "The Tempo wallet and request CLIs, signed in with Tempo ID.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tempoxyz/wallet-cli.git"
   },
   "bin": {
-    "tempo-request": "./dist/request-cli.js",
-    "tempo-wallet": "./dist/cli.js"
+    "tempo-request": "./dist/bin/request.js",
+    "tempo-request.src": "./src/bin/request.ts",
+    "tempo-wallet": "./dist/bin/wallet.js",
+    "tempo-wallet.src": "./src/bin/wallet.ts"
   },
-  "type": "module",
-  "scripts": {
-    "build": "tsc -b",
-    "bundle": "tsx scripts/package.ts --bundle-only",
-    "changelog:notes": "tsx scripts/changelog.ts notes",
-    "changelog:validate": "tsx scripts/changelog.ts validate",
-    "changelog:version": "tsx scripts/changelog.ts version",
-    "check": "pnpm check:code && pnpm check:types && pnpm test:types && pnpm test",
-    "check:code": "vp check --fix",
-    "check:format": "vp fmt --check",
-    "check:lint": "vp lint",
-    "check:types": "pnpm typecheck",
-    "dev": "node --import tsx src/cli.ts",
-    "docs:check": "tsx scripts/docs.ts check",
-    "docs:generate": "tsx scripts/docs.ts generate",
-    "format": "vp fmt",
-    "lint": "vp lint --fix",
-    "package": "tsx scripts/package.ts",
-    "start": "node dist/cli.js",
-    "typecheck": "tsc -b --noEmit",
-    "test:types": "tsc -p tsconfig.test.json --noEmit",
-    "test": "vitest run",
-    "test:e2e": "vitest run --config test/e2e/vitest.config.ts"
+  "engines": {
+    "node": ">=24"
   },
+  "files": [
+    "dist",
+    "src"
+  ],
   "dependencies": {
-    "accounts": "0.21.0",
-    "incur": "0.7.1",
-    "machine-fetch": "0.6.0",
-    "mppx": "0.22.7",
-    "qr": "0.7.2",
-    "undici": "8.12.2",
-    "viem": "2.57.1"
+    "accounts": "catalog:",
+    "incur": "catalog:",
+    "machine-fetch": "catalog:",
+    "mppx": "catalog:",
+    "ox": "catalog:",
+    "qr": "catalog:",
+    "viem": "catalog:"
   },
-  "devDependencies": {
-    "@types/node": "26.5.1",
-    "@yao-pkg/pkg": "6.22.0",
-    "esbuild": "0.28.2",
-    "frog": "1.1.0",
-    "tsx": "4.23.13",
-    "typescript": "7.0.2",
-    "vite": "8.1.6",
-    "vitest": "5.0.5",
-    "vp": "npm:vite-plus@1.3.0"
-  },
-  "packageManager": "pnpm@11.0.8"
+  "packageManager": "pnpm@11.0.8",
+  "sideEffects": false,
+  "exports": {}
 }

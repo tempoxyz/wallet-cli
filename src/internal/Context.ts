@@ -1,0 +1,178 @@
+/**
+ * What a command needs to act: the resolved network, the instance of `accounts` for it, and the
+ * access key that signs. The instance loads on first use, so a command that only reads the config
+ * loads no SDK.
+ * @module
+ */
+import * as Fs from 'node:fs'
+
+import type * as Config from './Config.ts'
+import * as Errors from './Errors.ts'
+import * as Globals from './Globals.ts'
+import * as Keys from './Keys.ts'
+import * as Legacy from './Legacy.ts'
+import * as Network from './Network.ts'
+import * as TempoId from './TempoId.ts'
+
+/** Returns the context of a command. */
+export function from(context: { agent?: boolean; globals?: unknown }, options: from.Options = {}) {
+  const globals = Globals.read(context)
+  const env = options.env ?? process.env
+  const network = Network.resolve({ config: options.config, env, network: globals.network })
+  let instance: Promise<TempoId.Instance> | undefined
+
+  return {
+    /** Whether an agent runs the command, so it shows no prompt. */
+    agent: context.agent ?? !process.stdout.isTTY,
+    /** Returns the instance of `accounts`, created on the first call. */
+    accounts() {
+      instance ??= TempoId.create({
+        env,
+        ...(options.mpp ? { mpp: options.mpp } : {}),
+        network,
+        onCode: options.onCode,
+      })
+      return instance
+    },
+    env,
+    /** The access key name that `--key` or `TEMPO_ACCESS_KEY` selects. */
+    keyName: globals.key ?? env.TEMPO_ACCESS_KEY,
+    network,
+  }
+}
+
+export declare namespace from {
+  type Options = {
+    /** The saved settings. Defaults to the config file. */
+    config?: Config.Config | undefined
+    env?: NodeJS.ProcessEnv | undefined
+    mpp?: Record<string, unknown> | undefined
+    onCode?: TempoId.create.Options['onCode']
+  }
+}
+
+/** A session of the instance. */
+export type Session = NonNullable<Awaited<ReturnType<TempoId.Instance['session']['get']>>>
+
+/** The context that {@link from} returns. */
+export type Context = ReturnType<typeof from>
+
+/**
+ * Returns the session, which holds the login key. The first call with a session copies the access
+ * keys of the earlier CLI's store for the session's account into the named access keys.
+ *
+ * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED`, without a session.
+ */
+export async function session(context: Context) {
+  // Without a store file, no session exists, so the SDK does not load.
+  if (!Fs.existsSync(TempoId.storePath(context.network, context.env)))
+    throw Errors.notAuthenticated()
+
+  const accounts = await context.accounts()
+  const session = await accounts.session.get().catch(async (error: unknown) => {
+    throw await Errors.normalize(error)
+  })
+  if (!session) throw Errors.notAuthenticated()
+  await Legacy.importKeys(accounts.config.store as Parameters<typeof Legacy.importKeys>[0], {
+    account: account(session),
+    chainId: context.network.chainId,
+    env: context.env,
+  }).catch(() => undefined)
+  return session
+}
+
+/** Returns the Tempo Account of the session, from its access key, its account, or its address. */
+export function account(current: Session) {
+  const address =
+    current.accessKey?.account ??
+    current.account?.address ??
+    (current as { address?: `0x${string}` }).address
+  if (!address) throw Errors.notAuthenticated('The session holds no Tempo Account.')
+  return address as `0x${string}`
+}
+
+/**
+ * Returns the access key that signs: the named access key of `--key` or `TEMPO_ACCESS_KEY`, else
+ * the session's. `fixed` is the session to pass to `accounts.viem(...)` and `accounts.mpp(...)`,
+ * absent for the session's own access key.
+ *
+ * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` without a session, `E_NOT_FOUND` for an
+ *   unknown name, and `E_USAGE` for an access key whose private key an agent elsewhere holds.
+ */
+export async function signer(context: Context) {
+  const current = await session(context)
+  const accounts = await context.accounts()
+  const store = accounts.config.store as Parameters<typeof Keys.list>[0]
+  const name = context.keyName
+
+  const login = await Keys.login(store)
+  if (!name || name === login?.name) {
+    if (!current.accessKey)
+      throw Errors.from(
+        'E_KEY_EXPIRED',
+        'The session holds no access key. Run `tempo wallet keys refresh`.',
+        {
+          cta: [{ command: 'keys refresh', description: 'Approve a new access key' }],
+        },
+      )
+    return {
+      account: account(current),
+      address: current.accessKey.keyAuthorization.keyId as `0x${string}`,
+      fixed: undefined,
+      name: login?.name ?? 'login',
+    }
+  }
+
+  const entry = await Keys.get(store, { name })
+  if (entry.kind !== 'local' || !(entry.privateKey || entry.jwk))
+    throw Errors.usage(
+      `The access key "${name}" signs elsewhere: this machine holds only its public key. Run the command where its private key lives.`,
+    )
+  // An access key of an earlier login can act for another account than the session's.
+  if (entry.account.toLowerCase() !== account(current).toLowerCase())
+    throw Errors.usage(
+      `The access key "${name}" acts for ${entry.account}, not for the account of this login. Revoke it, or log in to that account.`,
+      {
+        cta: [
+          { command: `keys revoke ${name} --local`, description: 'Remove it from this machine' },
+        ],
+      },
+    )
+  if (entry.chainId !== context.network.chainId)
+    throw Errors.usage(
+      `The access key "${name}" acts on chain ${entry.chainId}, not on ${context.network.name}. Pass the network it was created on.`,
+    )
+  return {
+    account: entry.account,
+    address: entry.address,
+    fixed: {
+      accessKey: {
+        account: entry.account,
+        chainId: entry.chainId,
+        keyAuthorization: entry.keyAuthorization,
+        ...(entry.jwk ? { keyPair: await keyPair(entry.jwk) } : { privateKey: entry.privateKey }),
+      },
+    } as never,
+    name: entry.name,
+  }
+}
+
+/**
+ * Returns the WebCrypto key pair of the P-256 private key `jwk`, which signs as the SDK's key pair
+ * of a browser does. The private key imports as non-extractable.
+ */
+async function keyPair(jwk: JsonWebKey) {
+  const { Base64, Hex } = await import('ox')
+  const privateKey = await globalThis.crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign'],
+  )
+  const coordinate = (value: string | undefined) =>
+    Hex.toBigInt(Hex.fromBytes(Base64.toBytes(value ?? '')))
+  // Viem's ox holds the coordinates of a public key as bigints.
+  const publicKey = { prefix: 4, x: coordinate(jwk.x), y: coordinate(jwk.y) }
+  return { privateKey, publicKey }
+}

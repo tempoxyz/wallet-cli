@@ -112,24 +112,20 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Types and tests run once per release in the verify job, not in each build job.
-      - name: Build JavaScript
-        run: pnpm build
-
+      # Types and tests run once per release in the verify job, not in each build job. Bun, a dev
+      # dependency, compiles each binary for the runner's platform.
       - name: Build release binaries
         shell: bash
         run: |
           set -euo pipefail
           for PACKAGE in $PACKAGES; do
-            TEMPO_WALLET_PACKAGE_NAME="$PACKAGE" \
-            TEMPO_WALLET_PACKAGE_OUTPUT="artifacts/$PACKAGE-$SUFFIX" \
-              pnpm package
+            pnpm binary --package "$PACKAGE" --suffix "$SUFFIX" --output artifacts
           done
 
       - name: Smoke test binaries
@@ -232,25 +228,20 @@ jobs:
   # Types and the test suite, once per release and sharded as in CI, run alongside the builds;
   # publishing waits for them.
   verify:
-    name: Verify ${{ matrix.os }} (${{ matrix.shard }}/${{ matrix.shards }})
+    name: Verify (${{ matrix.shard }}/3)
     permissions:
       contents: read
       id-token: write
+      # The local stack pulls the pinned ghcr.io/tempoxyz images.
+      packages: read
     needs: [parse-tag]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # Linux x64 sharded as in CI; every other platform that ships a binary runs the
-      # whole suite once, since ci.yml tests only on Linux x64.
+      # The end-to-end suite runs against the local stack, which needs Docker and the stack's
+      # Linux images, so it runs on Linux x64, sharded as in CI.
       matrix:
-        include:
-          - { os: ubuntu-latest, shard: 1, shards: 5 }
-          - { os: ubuntu-latest, shard: 2, shards: 5 }
-          - { os: ubuntu-latest, shard: 3, shards: 5 }
-          - { os: ubuntu-latest, shard: 4, shards: 5 }
-          - { os: ubuntu-latest, shard: 5, shards: 5 }
-          - { os: ubuntu-24.04-arm, shard: 1, shards: 1 }
-          - { os: macos-latest, shard: 1, shards: 1 }
+        shard: [1, 2, 3]
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
@@ -266,22 +257,27 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "24"
           package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Check types
-        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
+        if: matrix.shard == 1
         run: pnpm check:types
 
-      - name: Check test types
-        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
-        run: pnpm test:types
+      - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Each shard starts its own local stack in the suite's global setup.
       - name: Run tests
-        run: pnpm test --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm test --shard=${{ matrix.shard }}/3
 
   # The release signer, built once alongside the binaries rather than in each publish job.
   signer:

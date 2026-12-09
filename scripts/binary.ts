@@ -1,0 +1,87 @@
+/**
+ * Builds the `tempo-wallet` and `tempo-request` standalone binaries with `bun build --compile`, and
+ * names each one as the `tempo` launcher expects: `<package>-<suffix>`, such as
+ * `tempo-wallet-linux-amd64`.
+ *
+ * Usage: `node scripts/binary.ts [--package tempo-wallet|tempo-request]... [--suffix linux-amd64]...
+ * [--output artifacts]`. Defaults to both packages, the host suffix, and `artifacts/`.
+ *
+ * Bytecode halves the startup time. Each bin routes its commands itself, so the build embeds no
+ * route manifest. Splitting keeps each command's graph in a chunk that loads only when argv reaches it.
+ * @module
+ */
+import * as ChildProcess from 'node:child_process'
+import * as Fs from 'node:fs'
+import * as Path from 'node:path'
+import { parseArgs } from 'node:util'
+
+const root = Path.resolve(import.meta.dirname, '..')
+
+const entries = {
+  'tempo-request': 'src/bin/request.ts',
+  'tempo-wallet': 'src/bin/wallet.ts',
+} as const
+
+// The Bun target of each launcher suffix.
+const targets = {
+  'darwin-amd64': 'bun-darwin-x64-baseline',
+  'darwin-arm64': 'bun-darwin-arm64',
+  'linux-amd64': 'bun-linux-x64-baseline',
+  'linux-arm64': 'bun-linux-arm64',
+} as const
+
+const { values } = parseArgs({
+  options: {
+    output: { default: 'artifacts', type: 'string' },
+    package: { multiple: true, type: 'string' },
+    suffix: { multiple: true, type: 'string' },
+  },
+})
+
+const packages = (values.package ?? Object.keys(entries)) as (keyof typeof entries)[]
+const suffixes = (values.suffix ?? [host()]) as (keyof typeof targets)[]
+const output = Path.resolve(root, values.output)
+
+for (const name of packages) if (!(name in entries)) throw new Error(`Unknown package ${name}.`)
+for (const suffix of suffixes)
+  if (!(suffix in targets)) throw new Error(`Unknown suffix ${suffix}.`)
+
+Fs.mkdirSync(output, { recursive: true })
+for (const name of packages)
+  for (const suffix of suffixes) {
+    const file = Path.join(output, `${name}-${suffix}`)
+    run('bun', [
+      'build',
+      entries[name],
+      '--compile',
+      // A `.env` or `bunfig.toml` in the working directory must not set the CLI's environment, such as TEMPO_MAX_SPEND.
+      '--no-compile-autoload-dotenv',
+      '--no-compile-autoload-bunfig',
+      '--bytecode',
+      '--format=esm',
+      '--minify',
+      // Each chunk loads when imported, so `--version` skips the bundle of every command.
+      '--splitting',
+      `--target=${targets[suffix]}`,
+      `--outfile=${file}`,
+    ])
+    console.log(
+      `built ${Path.relative(root, file)} (${(Fs.statSync(file).size / 1e6).toFixed(1)} MB)`,
+    )
+  }
+
+function host(): keyof typeof targets {
+  const os = process.platform === 'darwin' ? 'darwin' : 'linux'
+  const cpu = process.arch === 'arm64' ? 'arm64' : 'amd64'
+  return `${os}-${cpu}`
+}
+
+function run(command: string, args: readonly string[]) {
+  const result = ChildProcess.spawnSync(command, args, {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed:\n${result.stdout}`)
+  return result.stdout
+}

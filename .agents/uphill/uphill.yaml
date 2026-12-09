@@ -1,0 +1,35 @@
+# The Tempo wallet CLI. The `cli` category measures what a person or an agent feels on each
+# command: startup, memory, round trips, binary size, and the agent surface. The packs measure the
+# TypeScript, architecture, docs, and git conventions of AGENTS.md.
+
+# Installs packages in each checkout that `uphill --compare` and `uphill blame` create.
+setup: pnpm install --frozen-lockfile
+
+cli:
+  run: node .agents/uphill/metrics/cli.ts
+  first-output:
+    description:
+      Keep the time to the first byte of output low on every command. Load no SDK for `--help` and
+      `--version`, and import only the routed command's graph.
+  exit-time:
+    description: Keep each command's wall time low. Run independent calls in `Promise.all`.
+  peak-rss:
+    description: Keep each command's peak memory low. Load modules inside `run`, not at module scope.
+  rpc-calls:
+    description: Make the fewest RPC round trips per command. Batch reads into one multicall, and read once.
+  http-calls:
+    description: Make the fewest Tempo API calls per command. Read once, and pass the result on.
+  binary-size: {}
+  binary-size-gzip: {}
+  llms-size:
+    description: Keep the `--llms` manifests short, so an agent reads the whole surface cheaply.
+  output-schema:
+    description: Declare an `output` schema on every command, so agents read structured results.
+  mcp-annotations:
+    description: Set the MCP annotations of every command.
+
+packs:
+  - { pack: wevm/uphill/packs/typescript@f9b3070e01ec9e6cad6f39f4132610c7c70d3fb1, install: true } # main
+  - { pack: wevm/uphill/packs/deslop@f9b3070e01ec9e6cad6f39f4132610c7c70d3fb1, install: true } # main
+  - { pack: wevm/uphill/packs/writing-docs@f9b3070e01ec9e6cad6f39f4132610c7c70d3fb1, install: true } # main
+  - { pack: wevm/uphill/packs/git@f9b3070e01ec9e6cad6f39f4132610c7c70d3fb1, install: true } # main

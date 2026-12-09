@@ -1,0 +1,73 @@
+# Each measurement's `baseline`, the size, count, or check `uphill --update` accepted, and its
+# `target`. Edit a target here, and each run reports what changed since the baseline.
+
+cli:
+  first-output: { target: 40ms }
+  exit-time: { target: 150ms }
+  peak-rss:
+    '*': { target: 50MB }
+    address: { baseline: 62584kB }
+    balance: { baseline: 63928kB }
+    help: { baseline: 44572kB }
+    keys-list: { baseline: 64008kB }
+    request-help: { baseline: 38.6MB }
+    version: { baseline: 43004kB }
+    whoami: { baseline: 66436kB }
+    whoami-signed-out: { baseline: 44940kB }
+  rpc-calls:
+    '*': { target: 1 }
+    address: { baseline: 0 }
+    balance: { baseline: 1 }
+    keys-list: { baseline: 1 }
+    whoami: { baseline: 2 }
+  http-calls:
+    '*': { target: 1 }
+    address: { baseline: 0 }
+    balance: { baseline: 0 }
+    keys-list: { baseline: 0 }
+    whoami: { baseline: 0 }
+  binary-size:
+    '*': { target: 115MB }
+    request: { baseline: 122218672B }
+    wallet: { baseline: 127199408B }
+  binary-size-gzip:
+    '*': { target: 50MB }
+    request: { baseline: 58467303B }
+    wallet: { baseline: 59888650B }
+  llms-size:
+    '*': { target: 20kB }
+    wallet: { baseline: 3732B }
+    wallet-full: { baseline: 129860B }
+  output-schema:
+    '*': { baseline: pass }
+  mcp-annotations:
+    '*': { baseline: pass }
+
+footprint:
+  entry-size: { target: 10kB }
+  hot-entry-size: { target: 10kB }
+
+speed:
+  call-time: { target: 20µs }
+  call-memory: { target: 20kB }
+  import-time: { target: 60ms }
+  import-memory: { target: 3.5MB }
+  hot-call-time: { target: 20µs }
+  hot-call-memory: { target: 20kB }
+  hot-import-time: { target: 60ms }
+  hot-import-memory: { target: 3.5MB }
+
+types:
+  instantiations: { target: 1000 }
+  check-time: { target: 5ms }
+  check-memory: { target: 2MB }
+  bench-instantiations: { target: 20000 }
+  hot-instantiations: { target: 1000 }
+
+call-types:
+  instantiations: { target: 1000 }
+  hot-instantiations: { target: 1000 }
+
+fuzz:
+  fuzz-coverage: { target: 90 }
+  hot-fuzz-coverage: { target: 100 }
