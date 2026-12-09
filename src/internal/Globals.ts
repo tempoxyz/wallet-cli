@@ -5,6 +5,8 @@
  */
 import { z } from 'incur'
 
+import * as Errors from './Errors.ts'
+
 /** The global options. */
 export const schema = z.object({
   key: z
@@ -17,13 +19,27 @@ export const schema = z.object({
     .describe('The network: mainnet, testnet, or local. Defaults to TEMPO_NETWORK, else mainnet'),
 })
 
+/** The variable that holds the access key name of an MCP server, which no tool call can change. */
+export const pinnedVariable = 'TEMPO_WALLET_MCP_KEY'
+
 /** The single-letter aliases of the global options. */
 export const alias = { key: 'k', network: 'n' } as const
 
 /** The parsed global options. */
 export type Globals = z.output<typeof schema>
 
-/** Returns the global options of a command's context. */
+/**
+ * Returns the global options of a command's context.
+ *
+ * @throws {Errors.CliError} With `E_USAGE`, when a tool call names another access key than its MCP
+ *   server's.
+ */
 export function read(context: { globals?: unknown }): Globals {
-  return (context.globals ?? {}) as Globals
+  const globals = (context.globals ?? {}) as Globals
+  const pinned = process.env[pinnedVariable]
+  if (pinned && globals.key !== undefined && globals.key !== pinned)
+    throw Errors.usage(
+      `This MCP server signs only with the access key "${pinned}". Omit the key argument, or register another server with \`tempo wallet --key ${globals.key} mcp add\`.`,
+    )
+  return globals
 }

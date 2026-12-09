@@ -83,7 +83,7 @@ If a server offers only an x402 or MPP `evm` charge, the remote payer pays it in
 
 ## Agents
 
-`tempo wallet --mcp` serves the commands as MCP tools, and `tempo wallet mcp add` registers the server with an agent. Every command has an output schema, and `--format json` returns it. Commands that need a person, such as `login`, stay out of MCP.
+`tempo wallet --mcp` serves the commands as MCP tools. `tempo wallet mcp add` registers the server with the agents, pinned to an access key named `mcp`, which it creates with its own `--limit` when absent. `tempo wallet --key <name> mcp add` pins another access key. A pinned server refuses a tool call that names another access key. Every command has an output schema, and `--format json` returns it. Commands that need a person, such as `login`, stay out of MCP.
 
 ## Development
 

@@ -79,6 +79,68 @@ export declare namespace approve {
   }
 }
 
+/**
+ * Creates the named access key `name` for the session's account: requests its permissions, waits
+ * for the approval on the device page, and writes the new entry to the store. Returns the entry.
+ *
+ * @throws {Errors.CliError} With `E_USAGE` for an invalid name or a name that exists, and the
+ *   errors of {@link approve}.
+ */
+export async function create(context: Context.Context, options: create.Options) {
+  const { name } = options
+  Keys.assertName(name)
+  const accounts = await context.accounts()
+  const store = accounts.config.store as Parameters<typeof Keys.put>[0]
+
+  if ((await Keys.list(store)).some((entry) => entry.name === name))
+    throw Errors.usage(
+      `An access key named "${name}" exists. Pick another name, or revoke it first.`,
+      { cta: [{ command: `keys revoke ${name}`, description: 'Revoke it' }] },
+    )
+
+  const { limits, request } = await Authorization.permissions(context.network, {
+    env: context.env,
+    expiry: options.expiry,
+    limits: options.limits,
+    scopes: options.scopes,
+  })
+  const approved = await approve(context, {
+    account: options.account,
+    keyType: options.keyType,
+    name,
+    onCode: options.onCode,
+    permissions: request,
+    publicKey: options.publicKey,
+  })
+  const signed = Authorization.read(approved.accessKey.keyAuthorization)
+  const entry: Keys.Entry = {
+    account: approved.accessKey.account,
+    address: signed.address,
+    chainId: approved.accessKey.chainId,
+    createdAt: Date.now(),
+    ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
+    keyAuthorization: approved.accessKey.keyAuthorization,
+    kind: approved.privateKey ? 'local' : 'external',
+    limits,
+    name,
+    ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
+    ...(options.scopes?.length ? { scopes: options.scopes } : {}),
+  }
+  await Keys.put(store, entry)
+  return entry
+}
+
+export declare namespace create {
+  type Options = Omit<approve.Options, 'permissions'> & {
+    /** When the access key expires. Defaults to `Authorization.defaultExpiry`. */
+    expiry?: string | undefined
+    /** The spending limits, as `--limit` takes them. */
+    limits?: readonly string[] | undefined
+    /** The `--scope` presets that the access key may call. */
+    scopes?: readonly (typeof Authorization.scopes)[number][] | undefined
+  }
+}
+
 /** An approved access key, as the SDK returns it. */
 export type AccessKey = {
   account: `0x${string}`

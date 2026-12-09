@@ -9,8 +9,6 @@ import { Cli, z } from 'incur'
 import * as Authorization from '../../../internal/Authorization.ts'
 import * as Context from '../../../internal/Context.ts'
 import * as Device from '../../../internal/Device.ts'
-import * as Errors from '../../../internal/Errors.ts'
-import * as Keys from '../../../internal/Keys.ts'
 import * as Login from '../../../internal/Login.ts'
 import * as Output from '../../../internal/Output.ts'
 
@@ -68,50 +66,17 @@ export default Cli.command({
   }),
   async run(c) {
     const { name } = c.args
-    Keys.assertName(name)
     const context = Context.from(c)
-    const account = Context.account(await Context.session(context))
-    const accounts = await context.accounts()
-    const store = accounts.config.store as never
-
-    if ((await Keys.list(store)).some((entry) => entry.name === name))
-      throw Errors.usage(
-        `An access key named "${name}" exists. Pick another name, or revoke it first.`,
-        {
-          cta: [{ command: `keys revoke ${name}`, description: 'Revoke it' }],
-        },
-      )
-
-    const { limits, request } = await Authorization.permissions(context.network, {
-      env: context.env,
+    const entry = await Device.create(context, {
+      account: Context.account(await Context.session(context)),
       expiry: c.options.expiry,
-      limits: c.options.limit,
-      scopes: c.options.scope,
-    })
-    const approved = await Device.approve(context, {
-      account,
       keyType: c.options.keyType,
+      limits: c.options.limit,
       name,
       onCode: Login.onCode({ browser: c.options.browser }),
-      permissions: request,
       publicKey: c.options.publicKey,
+      scopes: c.options.scope,
     })
-    const signed = Authorization.read(approved.accessKey.keyAuthorization)
-
-    const entry: Keys.Entry = {
-      account: approved.accessKey.account,
-      address: signed.address,
-      chainId: approved.accessKey.chainId,
-      createdAt: Date.now(),
-      ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
-      keyAuthorization: approved.accessKey.keyAuthorization,
-      kind: approved.privateKey ? 'local' : 'external',
-      limits,
-      name,
-      ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
-      ...(c.options.scope?.length ? { scopes: c.options.scope } : {}),
-    }
-    await Keys.put(store, entry)
 
     return c.ok(
       {
@@ -119,7 +84,7 @@ export default Cli.command({
         address: entry.address,
         expiresAt: Authorization.iso(entry.expiresAt),
         kind: entry.kind === 'local' ? 'local' : 'external',
-        limits: [...limits],
+        limits: [...entry.limits],
         name,
         network: context.network.name,
       },

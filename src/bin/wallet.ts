@@ -34,6 +34,8 @@ const routes = {
   login: () => import('../commands/wallet/login/index.ts'),
   'login status': () => import('../commands/wallet/login/status.ts'),
   logout: () => import('../commands/wallet/logout.ts'),
+  // Only `mcp add`: incur's built-in `mcp` group serves `mcp doctor` and the group's help.
+  'mcp add': () => import('../commands/wallet/mcp/add.ts'),
   receive: () => import('../commands/wallet/receive.ts'),
   revoke: () => import('../commands/wallet/revoke.ts'),
   send: () => import('../commands/wallet/send.ts'),
@@ -72,6 +74,13 @@ else await serve(argv)
 /** Serves the CLI with the routes that `argv` reaches. */
 async function serve(argv: readonly string[]) {
   const [{ Cli }, Globals] = await Promise.all([import('incur'), import('../internal/Globals.ts')])
+  // incur applies the globals of `--mcp` only as defaults, so `Context.from` refuses a tool call that
+  // names another access key than the server's.
+  if (argv.includes('--mcp')) {
+    const index = argv.findIndex((word) => word === '--key' || word === '-k')
+    const pinned = (index === -1 ? undefined : argv[index + 1]) ?? process.env.TEMPO_ACCESS_KEY
+    if (pinned) process.env[Globals.pinnedVariable] = pinned
+  }
   const directory = new URL('../commands/wallet/', import.meta.url)
 
   // `fs()` mounts the routes of the manifest that `incur build` embeds, in place of the files it finds.
@@ -117,6 +126,8 @@ function select(argv: readonly string[]): readonly (keyof typeof routes)[] {
     return []
   })()
   const [first, second] = words
+  if (first === 'mcp')
+    return second === 'add' ? ['mcp add'] : all.filter((name) => name !== 'mcp add')
   if (!first || !(first in routes)) return all
 
   const leaf = `${first} ${second}`
