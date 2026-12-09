@@ -1,6 +1,6 @@
 catalog:
   '@types/node': 26.5.1
-  accounts: 1.30.20261209012151
+  accounts: 1.32.20261209220841
   bun: 1.4.4
   incur: 0.12.1
   machine-fetch: 0.6.0
