@@ -91,7 +91,8 @@ jobs:
           pattern: preview-*
 
       # The prerelease never becomes the latest release, so the `tempo` launcher keeps installing
-      # the tagged releases. It changes in place, so a failed step leaves its URLs working.
+      # the tagged releases. It changes in place, and the new binaries upload under a staging name
+      # first, so a failed upload leaves the earlier preview whole.
       - name: Update the preview release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,7 +121,25 @@ jobs:
           # The tag stays where the first preview created it: GITHUB_TOKEN cannot move a ref across
           # a change to a workflow file. The title and the notes name the commit instead.
           if gh release view preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload preview artifacts/* --clobber --repo "$GITHUB_REPOSITORY"
+            API="repos/${GITHUB_REPOSITORY}/releases"
+            ID=$(gh api "${API}/tags/preview" --jq .id)
+            assets() { gh api "${API}/${ID}/assets" --paginate --jq '.[] | [.id, .name] | @tsv'; }
+            # A failed run can leave staged assets behind.
+            assets | awk -F '\t' '$2 ~ /\.next$/ { print $1 }' | while read -r ASSET; do
+              gh api -X DELETE "${API}/assets/${ASSET}"
+            done
+            mkdir staged
+            for FILE in artifacts/*; do cp "$FILE" "staged/$(basename "$FILE").next"; done
+            gh release upload preview staged/* --repo "$GITHUB_REPOSITORY"
+            # Each swap takes two calls, so the URLs serve two commits for seconds, not for the upload.
+            assets > assets.tsv
+            for FILE in artifacts/*; do
+              NAME=$(basename "$FILE")
+              OLD=$(awk -F '\t' -v name="$NAME" '$2 == name { print $1 }' assets.tsv)
+              NEW=$(awk -F '\t' -v name="$NAME.next" '$2 == name { print $1 }' assets.tsv)
+              if [ -n "$OLD" ]; then gh api -X DELETE "${API}/assets/${OLD}"; fi
+              gh api -X PATCH "${API}/assets/${NEW}" -f name="$NAME" >/dev/null
+            done
             gh release edit preview --repo "$GITHUB_REPOSITORY" \
               --title "Preview (${SHORT})" --notes-file notes.md --prerelease --latest=false
           else
