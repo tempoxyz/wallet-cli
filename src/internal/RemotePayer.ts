@@ -47,9 +47,15 @@ export function backup(env: NodeJS.ProcessEnv) {
   return Path.join(Config.home(env), 'id', 'remote-payers.json')
 }
 
+/** Returns the path of the earlier CLI's backup file, which holds remote payers of the same shape. */
+export function legacy(env: NodeJS.ProcessEnv) {
+  return Path.join(Config.home(env), 'wallet', 'remote-payers.json')
+}
+
 /**
  * Returns the remote payer of `options.account`, or `undefined` without one. It never creates a
- * payer. A payer that only the backup holds returns to the store.
+ * payer. A payer that only the backup holds returns to the store. A payer that only the earlier
+ * CLI's backup holds goes to the backup first.
  *
  * @throws {Errors.CliError} With `E_RUNTIME`, for a backup that is no valid JSON table, or a payer
  *   whose address does not match its key.
@@ -57,13 +63,25 @@ export function backup(env: NodeJS.ProcessEnv) {
 export async function load(store: Store, options: load.Options): Promise<Payer | undefined> {
   const key = options.account.toLowerCase()
   const stored = parse(await store.getItem(item))
-  const entry = stored.payers[key]
-  if (entry) return payer(entry)
+  const current = stored.payers[key]
+  if (current) return payer(current)
 
-  const saved = read(options.env).payers[key]
-  if (!saved) return undefined
-  await store.setItem(item, { ...stored, payers: { ...stored.payers, [key]: saved } })
-  return payer(saved)
+  const saved = read(backup(options.env)).payers[key]
+  const earlier = saved ? undefined : read(legacy(options.env)).payers[key]
+  const entry = saved ?? earlier
+  if (!entry) return undefined
+  if (earlier) {
+    const file = backup(options.env)
+    const release = Lock.acquire(`${file}.lock`, { timeout: 10_000 })
+    try {
+      const written = read(file)
+      write(file, { ...written, payers: { [key]: earlier, ...written.payers } })
+    } finally {
+      release()
+    }
+  }
+  await store.setItem(item, { ...stored, payers: { ...stored.payers, [key]: entry } })
+  return payer(entry)
 }
 
 export declare namespace load {
@@ -100,7 +118,7 @@ export async function ensure(store: Store, options: load.Options): Promise<Payer
       privateKey,
     }
     const key = options.account.toLowerCase()
-    const saved = read(options.env)
+    const saved = read(file)
     write(file, { ...saved, payers: { ...saved.payers, [key]: entry } })
     const stored = parse(await store.getItem(item))
     await store.setItem(item, { ...stored, payers: { ...stored.payers, [key]: entry } })
@@ -118,12 +136,11 @@ function parse(value: unknown): Payers {
 }
 
 /**
- * Returns the payers of the backup, or none without the file.
+ * Returns the payers of the backup `file`, or none without the file.
  *
  * @throws {Errors.CliError} With `E_RUNTIME`, for a file that is no valid JSON table.
  */
-function read(env: NodeJS.ProcessEnv): Payers {
-  const file = backup(env)
+function read(file: string): Payers {
   const text = (() => {
     try {
       return Fs.readFileSync(file, 'utf8')

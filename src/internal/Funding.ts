@@ -92,15 +92,8 @@ export function claim(
  * @throws {Errors.CliError} With `E_RUNTIME`, for a record that is no valid attempt.
  */
 export function list(env: NodeJS.ProcessEnv): Attempt[] {
-  const names = (() => {
-    try {
-      return Fs.readdirSync(attempts(env))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
-    }
-  })()
-  return names
+  adopt(env)
+  return names(attempts(env))
     .filter((name) => name.endsWith('.json'))
     .map((name) => read(Path.join(attempts(env), name)))
     .filter((record): record is Attempt => record !== undefined)
@@ -109,6 +102,7 @@ export function list(env: NodeJS.ProcessEnv): Attempt[] {
 
 /** Returns the saved attempt `id`, or `undefined` without one. */
 export function load(env: NodeJS.ProcessEnv, options: { id: string }) {
+  adopt(env)
   return read(file(env, options.id))
 }
 
@@ -124,6 +118,48 @@ export function abandoned(attempt: Attempt, options: { now?: number | undefined 
 /** Removes the attempt `id`: its funds paid, came back, or never moved. */
 export function remove(env: NodeJS.ProcessEnv, options: { id: string }) {
   Fs.rmSync(file(env, options.id), { force: true })
+}
+
+/**
+ * Copies the funding state of the earlier CLI, in `wallet/funding`, once: each attempt, with its
+ * terms read from the `requirementKey` of machine-fetch, and each operation of the same store.
+ * A marker file keeps a later call from restoring an attempt that this CLI removed.
+ */
+function adopt(env: NodeJS.ProcessEnv) {
+  const earlier = Path.join(Config.home(env), 'wallet', 'funding')
+  const marker = Path.join(earlier, '.adopted')
+  if (!Fs.existsSync(earlier) || Fs.existsSync(marker)) return
+
+  for (const name of names(Path.join(earlier, 'attempts'))) {
+    const target = Path.join(attempts(env), name)
+    if (!name.endsWith('.json') || Fs.existsSync(target)) continue
+    const { requirementKey, ...record } = JSON.parse(
+      Fs.readFileSync(Path.join(earlier, 'attempts', name), 'utf8'),
+    ) as Omit<Attempt, 'requirement'> & { requirementKey: string }
+    // [protocol, method, intent, network, asset, amount, recipient, resource]
+    const [, , , network, asset, amount] = JSON.parse(requirementKey) as string[]
+    write(env, {
+      ...record,
+      requirement: { amount: String(amount), asset: String(asset), network: String(network) },
+    })
+  }
+  for (const name of names(Path.join(earlier, 'operations'))) {
+    const target = Path.join(operations(env), name)
+    if (Fs.existsSync(target)) continue
+    Fs.mkdirSync(operations(env), { mode: 0o700, recursive: true })
+    Fs.cpSync(Path.join(earlier, 'operations', name), target, { recursive: true })
+  }
+  Fs.writeFileSync(marker, '', { mode: 0o600 })
+}
+
+/** Returns the names in `directory`, or none without it. */
+function names(directory: string): string[] {
+  try {
+    return Fs.readdirSync(directory)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
 }
 
 function attempts(env: NodeJS.ProcessEnv) {

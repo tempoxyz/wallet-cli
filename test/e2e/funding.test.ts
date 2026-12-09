@@ -186,4 +186,65 @@ describe('funding', () => {
     expect(recover.json).toEqual({ id, network: 'local', reference: null, status: 'not_started' })
     expect(after.json.total).toBe(0)
   })
+
+  test("adopts an attempt of the earlier CLI's wallet/funding once, and recover forgets it", async () => {
+    const empty = Env.home()
+    const directory = Path.join(empty, 'wallet', 'funding', 'attempts')
+    Fs.mkdirSync(directory, { recursive: true })
+    const id = crypto.randomUUID()
+    const network = `eip155:${Evm.chainId}`
+    const record = {
+      attemptId: id,
+      createdAt: Math.floor(Date.now() / 1000) - 3600,
+      destination: { chainId: Evm.chainId, name: 'base' },
+      fingerprint: 'f',
+      payer: '0x0000000000000000000000000000000000000001',
+      requirementKey: JSON.stringify([
+        'x402',
+        'exact',
+        'charge',
+        network,
+        Evm.usdc.address.toLowerCase(),
+        '10000',
+        null,
+        null,
+      ]),
+      source: '0x0000000000000000000000000000000000000002',
+      tempoChainId: 1337,
+      url: 'https://example.com',
+    }
+    const hash = Crypto.createHash('sha256').update(id).digest('hex')
+    Fs.writeFileSync(Path.join(directory, `${hash}.json`), JSON.stringify(record))
+
+    const list = await Cli.run(['wallet', 'funding', 'list'], { home: empty })
+    const recover = await Cli.run(['wallet', 'funding', 'recover', id], { home: empty })
+    const after = await Cli.run(['wallet', 'funding', 'list'], { home: empty })
+
+    expect(list.json.operations).toMatchObject([{ id, status: 'not_started' }])
+    expect(recover.json).toMatchObject({ id, status: 'not_started' })
+    // The earlier file stays, and the marker keeps the forgotten attempt from coming back.
+    expect(after.json.total).toBe(0)
+  })
+
+  test("keys list restores the remote payer of the earlier CLI's wallet/remote-payers.json", async () => {
+    const other = Env.home()
+    const { account } = await Users.login({ fund: false, home: other })
+    const privateKey = `0x${'11'.repeat(32)}` as const
+    const { privateKeyToAccount } = await import('viem/accounts')
+    const address = privateKeyToAccount(privateKey).address
+    Fs.mkdirSync(Path.join(other, 'wallet'), { recursive: true })
+    Fs.writeFileSync(
+      Path.join(other, 'wallet', 'remote-payers.json'),
+      JSON.stringify({
+        payers: { [account.toLowerCase()]: { address, createdAt: 1, privateKey } },
+        version: 1,
+      }),
+    )
+
+    const run = await Cli.run(['wallet', 'keys', 'list'], { home: other })
+    const backup = JSON.parse(Fs.readFileSync(Path.join(other, 'id', 'remote-payers.json'), 'utf8'))
+
+    expect(run.json.remotePayer).toBe(address)
+    expect(backup.payers[account.toLowerCase()].address).toBe(address)
+  })
 })
