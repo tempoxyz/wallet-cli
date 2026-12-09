@@ -601,9 +601,15 @@ async function normalize(error: unknown, options: { id: string }) {
   ) {
     const id =
       error instanceof CrossChainFunder.OperationMismatchError ? error.operation.id : options.id
+    // The leaf causes name why the bridge stopped, such as a refused transaction.
+    const reasons = [
+      ...new Set(
+        causes(error).map((cause) => Errors.sanitize(cause.split('\n')[0]!).slice(0, 160)),
+      ),
+    ]
     return Errors.from(
       'E_PAYMENT_OUTCOME_UNKNOWN',
-      `${message}. Funding operation ${id} can have moved funds. Do not pay again before \`tempo wallet funding recover ${id}\` reconciles it.`,
+      `${message}${reasons.length ? ` (${reasons.slice(0, 3).join('; ')})` : ''}. Funding operation ${id} can have moved funds. Do not pay again before \`tempo wallet funding recover ${id}\` reconciles it.`,
       { cta: [{ command: `funding recover ${id}`, description: 'Check the bridge' }] },
     )
   }
