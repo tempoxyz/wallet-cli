@@ -480,6 +480,8 @@ async function sources(
  * Settles the saved bridges to `options.payer` on `options.chainId`, except attempt `options.except`.
  * A bridge that can still deliver keeps a share of the payer's USDC for its own payment.
  *
+ * Returns `settled`, which forgets the bridges of `options.request` once its payment holds their funds.
+ *
  * @throws {Errors.CliError} With `E_PAYMENT_OUTCOME_UNKNOWN`, while an earlier bridge can deliver.
  *   With `options.spend`, only when the payer's USDC cannot cover that spend and every such payment.
  */
@@ -488,15 +490,19 @@ export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Optio
   const fingerprint = options.request ? Funding.fingerprint(options.request) : undefined
   let claimed = 0n
   let pending: string | undefined
+  const own: string[] = []
   for (const earlier of Funding.list(env)) {
     if (
       earlier.attemptId === options.except ||
-      // The bridge of the same request funds this payment, as a rerun after a timeout finds it.
-      earlier.fingerprint === fingerprint ||
       earlier.destination.chainId !== options.chainId ||
       earlier.payer.toLowerCase() !== options.payer.toLowerCase()
     )
       continue
+    // The bridge of the same request funds this payment, as a rerun after a timeout finds it.
+    if (earlier.fingerprint === fingerprint) {
+      own.push(earlier.attemptId)
+      continue
+    }
     const found = await operation(env, { id: earlier.attemptId })
     if (!found) {
       if (Funding.abandoned(earlier)) Funding.remove(env, { id: earlier.attemptId })
@@ -513,6 +519,12 @@ export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Optio
     pending ??= earlier.attemptId
   }
   if (spend && pending && spend.held - claimed < spend.amount) throw inFlight(pending)
+  return {
+    /** Forgets the bridges of the same request, once the payment spent their funds. */
+    settled: () => {
+      for (const id of own) Funding.remove(env, { id })
+    },
+  }
 }
 
 export declare namespace reconcile {

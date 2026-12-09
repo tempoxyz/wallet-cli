@@ -461,16 +461,18 @@ export async function execute(options: execute.Options) {
       url: plan.url,
     }
     // An earlier bridge that can still deliver counts on part of the USDC that the payer holds.
-    if (held >= offer.amount)
-      await (
-        await import('../Bridge.ts')
-      ).reconcile(env, {
-        chainId: destination.chainId,
-        network,
-        payer: found.address,
-        request,
-        spend: { amount: offer.amount, held },
-      })
+    const earlier =
+      held >= offer.amount
+        ? await (
+            await import('../Bridge.ts')
+          ).reconcile(env, {
+            chainId: destination.chainId,
+            network,
+            payer: found.address,
+            request,
+            spend: { amount: offer.amount, held },
+          })
+        : undefined
     const funding =
       held < offer.amount
         ? await (async () => {
@@ -519,9 +521,10 @@ export async function execute(options: execute.Options) {
     timedOut(funding !== undefined)
     log(`Paying ${usdc(offer.amount)} USDC on ${destination.name} at ${new URL(url).origin}`)
     // The server holds the signed payment, so the bridged USDC counts as spent.
-    const response = await Evm.pay(found.account, { fetch, init: init, offer, url }).finally(() =>
-      funding?.settled(),
-    )
+    const response = await Evm.pay(found.account, { fetch, init: init, offer, url }).finally(() => {
+      funding?.settled()
+      earlier?.settled()
+    })
     const payment = response.ok
       ? {
           amount: usdc(offer.amount),
