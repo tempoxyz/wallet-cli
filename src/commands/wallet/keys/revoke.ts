@@ -74,10 +74,6 @@ export default Cli.command({
             command: `keys revoke ${entry.name} --local`,
             description: 'Remove it from this machine',
           },
-          {
-            command: 'logout --disconnect',
-            description: "End this CLI's connection, and list its access keys",
-          },
         ],
       },
     )

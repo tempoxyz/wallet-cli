@@ -94,8 +94,12 @@ export async function create(context: Context.Context, options: create.Options) 
 
   if ((await Keys.list(store)).some((entry) => entry.name === name))
     throw Errors.usage(
-      `An access key named "${name}" exists. Pick another name, or revoke it first.`,
-      { cta: [{ command: `keys revoke ${name}`, description: 'Revoke it' }] },
+      `An access key named "${name}" exists. Pick another name, or remove it from this machine first.`,
+      {
+        cta: [
+          { command: `keys revoke ${name} --local`, description: 'Remove it from this machine' },
+        ],
+      },
     )
 
   const { limits, request } = await Authorization.permissions(context.network, {

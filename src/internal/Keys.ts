@@ -154,8 +154,15 @@ export async function add(store: Store, entry: Entry) {
     const entries = await list(store)
     if (entries.some((other) => other.name === entry.name))
       throw Errors.usage(
-        `An access key named "${entry.name}" exists. Pick another name, or revoke it first.`,
-        { cta: [{ command: `keys revoke ${entry.name}`, description: 'Revoke it' }] },
+        `An access key named "${entry.name}" exists. Pick another name, or remove it from this machine first.`,
+        {
+          cta: [
+            {
+              command: `keys revoke ${entry.name} --local`,
+              description: 'Remove it from this machine',
+            },
+          ],
+        },
       )
     await store.setItem(item, [...entries, entry])
   })

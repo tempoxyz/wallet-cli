@@ -69,7 +69,7 @@ describe('keys create', () => {
 
     expect(run.exitCode).toBe(2)
     expect(run.json).toMatchObject({ code: 'E_USAGE' })
-    expect(run.json.cta.commands[0].command).toBe('tempo wallet keys revoke claude')
+    expect(run.json.cta.commands[0].command).toBe('tempo wallet keys revoke claude --local')
   })
 
   test('fails with E_NOT_AUTHENTICATED when signed out', async () => {
@@ -201,7 +201,7 @@ describe('login --name', () => {
     expect(run.json).toMatchObject({
       code: 'E_USAGE',
       message:
-        'An access key named "claude" exists. Log in with another --name, or revoke it first.',
+        'An access key named "claude" exists. Log in with another --name, or remove it from this machine first.',
     })
     expect(await entry('claude')).toMatchObject({ address: before.address, kind: 'local' })
   })
@@ -358,7 +358,6 @@ describe('keys revoke', () => {
     expect(run.json.message).toContain(`/connections, and revoke "claude" (${claude.address})`)
     expect(run.json.cta.commands.map((command: { command: string }) => command.command)).toEqual([
       'tempo wallet keys revoke claude --local',
-      'tempo wallet logout --disconnect',
     ])
     expect(await entry('claude')).toMatchObject({ address: claude.address })
   })
