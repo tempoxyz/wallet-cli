@@ -198,7 +198,9 @@ export async function execute(options: execute.Options) {
   replay = first
 
   if (flags.dryRun) {
-    const payer = await Pay.payer(context, { mpp: { fetch }, privateKey }).catch(() => undefined)
+    const payer = await Pay.payer(context, { create: false, mpp: { fetch }, privateKey }).catch(
+      () => undefined,
+    )
     const reused =
       offer.intent === 'session'
         ? Pay.reusable(env, { chainId: network.chainId, offer, origin, signer: payer?.signer })
@@ -381,11 +383,11 @@ export async function execute(options: execute.Options) {
           source: flags.privateKey ? 'flag' : 'env',
         } as const
       }
-      const current = await Context.session(context)
+      const holder = await Context.holder(context, { create })
       const store = (await context.accounts()).config.store as Parameters<
         typeof RemotePayer.load
       >[0]
-      const options = { account: Context.account(current), env }
+      const options = { account: holder.account, env }
       const found = create
         ? await RemotePayer.ensure(store, options)
         : await RemotePayer.load(store, options)

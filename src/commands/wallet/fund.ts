@@ -62,7 +62,7 @@ export default Cli.command({
   render: Human.render,
   async run(c) {
     const context = Context.from(c)
-    const account = Context.account(await Context.session(context))
+    const { account } = await Context.holder(context)
     const base = { account, network: context.network.name }
     const cta = {
       commands: [

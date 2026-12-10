@@ -95,7 +95,7 @@ export default Cli.command({
   },
   async run(c) {
     const context = Context.from(c)
-    const address = Context.account(await Context.session(context))
+    const { account: address } = await Context.holder(context)
     const token = c.args.token
       ? await Tokens.resolve(context.network, c.args.token)
       : await Tokens.primary(context.network)

@@ -19,7 +19,7 @@ export default Cli.command({
   render: Human.render,
   async run(c) {
     const context = Context.from(c)
-    const address = Context.account(await Context.session(context))
+    const { account: address } = await Context.holder(context)
     if (c.options.qr) {
       const { default: encode } = await import('qr')
       Process.progress(encode(address, 'term'))

@@ -112,7 +112,7 @@ export default Cli.command({
       `Close ${records.length === 1 ? `the session ${records[0]?.channelId}` : `${records.length} sessions`}? This cannot be undone.`,
       { yes: c.options.yes },
     )
-    const signer = await Context.signer(context)
+    const signer = await Context.signer(context, { create: false })
     const accounts = await context.accounts()
     const viem = (accounts as unknown as { viem: (overrides?: unknown) => Record<string, unknown> })
       .viem

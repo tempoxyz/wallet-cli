@@ -35,7 +35,11 @@ export type Entry = {
   limits: readonly Limit[]
   /** The name, unique on the network. */
   name: string
-  /** The access key's secp256k1 private key. Present only for `local`, in place of `jwk`. */
+  /**
+   * The access key's secp256k1 private key. Present for `local`, in place of `jwk`, and for the
+   * `login` key of a claimed wallet: the wallet's former owner key, which the session holds no
+   * material of.
+   */
   privateKey?: `0x${string}` | undefined
   /** The `--scope` presets that the access key may call, which a replacement keeps. */
   scopes?: readonly string[] | undefined

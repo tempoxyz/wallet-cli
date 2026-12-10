@@ -145,7 +145,7 @@ export default Cli.command({
     const label = `${Tokens.format(amount, token.decimals)} ${token.symbol ?? token.address}`
 
     if (c.options.dryRun) {
-      const from = Context.account(await Context.session(context)).toLowerCase() as `0x${string}`
+      const from = (await Context.holder(context)).account.toLowerCase() as `0x${string}`
       const preview = await Transfer.preview(context.network, { ...options, from })
       return c.ok(
         {
