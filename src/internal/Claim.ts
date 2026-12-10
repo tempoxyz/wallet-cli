@@ -66,6 +66,9 @@ export function handler(options: handler.Options) {
           )
         state.accessKey = accessKey
         const next = new URLSearchParams(body)
+        // The claim carries the access key, and its transaction authorizes it, so the grant sends
+        // the claim alone.
+        next.delete('key_authorization')
         next.set('claim', encode(claim({ accessKey, network, wallet })))
         return fetch(input, { ...init, body: next })
       }
