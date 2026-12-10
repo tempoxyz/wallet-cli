@@ -8,13 +8,15 @@ import * as Fs from 'node:fs'
 import * as Path from 'node:path'
 
 import * as Authorization from './Authorization.ts'
+import * as Claim from './Claim.ts'
 import * as Config from './Config.ts'
 import * as Context from './Context.ts'
 import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
 import * as Network from './Network.ts'
 import * as Process from './Process.ts'
-import type * as TempoId from './TempoId.ts'
+import * as TempoId from './TempoId.ts'
+import * as Wallet from './Wallet.ts'
 
 /** The environment variable that marks the detached child of `--no-wait`, with its pending file. */
 export const pendingVariable = 'TEMPO_WALLET_PENDING_LOGIN'
@@ -122,7 +124,8 @@ export function cancelPending(
 
 /**
  * Runs the device grant, waits for the approval, and saves the session and its login key as
- * `name`.
+ * `name`. With an unsecured wallet, the login claims it: the passkey becomes the account's owner,
+ * and the wallet's owner key becomes the login key.
  */
 export async function run(context: Context.Context, options: run.Options): Promise<Result> {
   const accounts = await context.accounts()
@@ -141,15 +144,45 @@ export async function run(context: Context.Context, options: run.Options): Promi
     env: context.env,
   })
 
-  const session = await accounts.device
+  const wallet = await Wallet.load(store, {
+    chainId: context.network.chainId,
+    env: context.env,
+  })
+  const claim = wallet ? Claim.handler({ network: context.network, wallet }) : undefined
+  // The claim's instance sends the wallet's owner key as the access key, and answers each
+  // `claim_pending` poll. It shares the store, so it saves the session as the CLI's own does.
+  const signer = claim
+    ? await TempoId.create({
+        env: context.env,
+        fetch: claim.fetch,
+        network: context.network,
+        onCode: context.onCode,
+        store: accounts.config.store as never,
+      })
+    : accounts
+  const { Account } = await import('viem/tempo')
+  const session = await signer.device
     // Tempo ID's device page and connections page show the login key by `device`.
-    .signIn({ accessKey: request as never, device: options.name })
+    .signIn({
+      accessKey: (wallet
+        ? { ...request, account: Account.fromSecp256k1(wallet.privateKey) }
+        : request) as never,
+      device: options.name,
+    })
     .catch(async (error: unknown) => {
-      throw await Errors.normalize(error)
+      throw claim?.failure ?? (await Errors.normalize(error))
     })
   if (!session.accessKey) throw Errors.from('E_RUNTIME', 'The login returned no access key.')
 
-  const signed = Authorization.read(session.accessKey.keyAuthorization as never)
+  // A claim's access key can reach the chain in the claim's own transaction, so its session may
+  // hold no key authorization. Its login key then records what the login requested.
+  const signed = session.accessKey.keyAuthorization
+    ? Authorization.read(session.accessKey.keyAuthorization as never)
+    : {
+        address: wallet?.key.address as `0x${string}`,
+        expiresAt: Number(request.expiry) * 1000,
+        limits: undefined,
+      }
   const entry: Keys.Entry = {
     account: session.accessKey.account as `0x${string}`,
     address: signed.address,
@@ -157,8 +190,9 @@ export async function run(context: Context.Context, options: run.Options): Promi
     createdAt: Date.now(),
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     kind: 'login',
-    limits: Authorization.approved(limits, signed.limits),
+    limits: signed.limits ? Authorization.approved(limits, signed.limits) : limits,
     name: options.name,
+    ...(wallet ? { privateKey: wallet.privateKey } : {}),
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
   }
   await Keys.put(accounts.config.store as never, entry).catch(async (error: unknown) => {
@@ -166,6 +200,15 @@ export async function run(context: Context.Context, options: run.Options): Promi
     await accounts.signOut().catch(() => undefined)
     throw error
   })
+  // The passkey owns the account now, so the store keeps no unsecured wallet. The backup keeps
+  // the owner key, marked as claimed. A Tempo ID that signed in to another account claimed
+  // nothing, so the wallet stays, with its owner key.
+  if (wallet && entry.account.toLowerCase() === wallet.address.toLowerCase())
+    await Wallet.claimed(store, { account: wallet.address, env: context.env })
+  else if (wallet)
+    Process.progress(
+      `Tempo ID logged in to ${entry.account} and did not claim the unsecured wallet ${wallet.address}, which keeps its funds and its key on this machine.`,
+    )
 
   return {
     accessKey: {

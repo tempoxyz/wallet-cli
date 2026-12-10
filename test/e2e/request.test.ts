@@ -463,13 +463,31 @@ describe('request', () => {
     expect(failure(run).message).toContain('only in a browser')
   })
 
-  test('fails with E_NOT_AUTHENTICATED without a login, and names tempo wallet login', async () => {
-    const run = await Cli.run(['request', server.url('/charge')], { home: Env.home() })
+  test('pays a charge from the unsecured wallet without a login', async () => {
+    const home = Env.home()
+    await Cli.run(['wallet', 'fund'], { home })
+    const { json: wallet } = await Cli.run(['wallet', 'address'], { home })
+    const meta = Path.join(home, 'meta.json')
+    const run = await Cli.run(['request', '--write-meta', meta, server.url('/charge')], { home })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toEqual({ fortune: 'Your code compiles on the first try.' })
+    expect(JSON.parse(Fs.readFileSync(meta, 'utf8')).payment).toMatchObject({
+      intent: 'charge',
+      payer: wallet.address,
+      txHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+    })
+  })
+
+  test('refuses a session from the unsecured wallet, and names tempo wallet login', async () => {
+    const home = Env.home()
+    await Cli.run(['wallet', 'fund'], { home })
+    const run = await Cli.run(['request', '--max-spend', '1', server.url('/session')], { home })
 
     expect(run.exitCode).toBe(4)
     expect(failure(run)).toMatchObject({
-      code: 'E_NOT_AUTHENTICATED',
-      cta: { commands: [{ command: 'tempo wallet login', description: 'Log in with Tempo ID' }] },
+      code: 'E_PAYMENT',
+      cta: { commands: [{ command: 'tempo wallet login' }] },
     })
   })
 
@@ -613,8 +631,8 @@ describe('request guards', () => {
     expect(failure(refused).message).toContain('another origin, which asks for a payment')
     expect(quote.exitCode, quote.stderr).toBe(0)
     expect(quote.json).toMatchObject({ amount: '0.01', paymentRequired: true })
-    // Past the redirect check, the payment needs a login.
-    expect(failure(allowed)).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    // Past the redirect check, the payment comes from the unsecured wallet, which holds nothing.
+    expect(failure(allowed)).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
   })
 
   test('-L pays the request that reached the other origin, without the headers and body that the redirect dropped', async () => {

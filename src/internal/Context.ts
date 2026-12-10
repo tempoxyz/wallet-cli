@@ -12,7 +12,9 @@ import * as Globals from './Globals.ts'
 import * as Keys from './Keys.ts'
 import * as Legacy from './Legacy.ts'
 import * as Network from './Network.ts'
+import * as Process from './Process.ts'
 import * as TempoId from './TempoId.ts'
+import * as Wallet from './Wallet.ts'
 
 /** Returns the context of a command. */
 export function from(context: { agent?: boolean; globals?: unknown }, options: from.Options = {}) {
@@ -38,6 +40,8 @@ export function from(context: { agent?: boolean; globals?: unknown }, options: f
     /** The access key name that `--key` or `TEMPO_ACCESS_KEY` selects. */
     keyName: globals.key ?? env.TEMPO_ACCESS_KEY,
     network,
+    /** Receives each device code that a sign-in shows. */
+    onCode: options.onCode,
   }
 }
 
@@ -81,6 +85,47 @@ export async function session(context: Context) {
   return session
 }
 
+/**
+ * Returns the account that the command acts for: the session's, or without a session, the account
+ * of the unsecured wallet, which the first call creates. `wallet` is the unsecured wallet, absent
+ * with a session.
+ *
+ * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` only when `create` is `false` and no
+ *   wallet exists.
+ */
+export async function holder(context: Context, options: { create?: boolean } = {}) {
+  const current = await optional(context)
+  if (current) return { account: account(current), session: current, wallet: undefined }
+  const wallet = await unsecured(context, options)
+  if (!wallet) throw Errors.notAuthenticated()
+  return { account: wallet.address, session: undefined, wallet }
+}
+
+/**
+ * Returns the unsecured wallet of the network. Without one, it creates the wallet, unless `create`
+ * is `false`. The CLI holds its owner key on this machine until `login` claims it.
+ */
+export async function unsecured(context: Context, options: { create?: boolean } = {}) {
+  const accounts = await context.accounts()
+  const store = accounts.config.store as Parameters<typeof Wallet.load>[0]
+  const settings = { chainId: context.network.chainId, env: context.env }
+  if (options.create === false) return Wallet.load(store, settings)
+  const wallet = await Wallet.ensure(store, settings)
+  if (wallet.created)
+    Process.progress(
+      `Created the unsecured wallet ${wallet.address}. Its key lives only on this machine: run \`tempo wallet login\` to secure it with a passkey.`,
+    )
+  return wallet
+}
+
+/** Returns the session, or `undefined` when no user is logged in. */
+async function optional(context: Context) {
+  return session(context).catch((error: unknown) => {
+    if (error instanceof Errors.CliError && error.code === 'E_NOT_AUTHENTICATED') return undefined
+    throw error
+  })
+}
+
 /** Returns the Tempo Account of the session, from its access key, its account, or its address. */
 export function account(current: Session) {
   const address =
@@ -94,16 +139,32 @@ export function account(current: Session) {
 /**
  * Returns the access key that signs: the named access key of `--key` or `TEMPO_ACCESS_KEY`, else
  * the session's. `fixed` is the session to pass to `accounts.viem(...)` and `accounts.mpp(...)`,
- * absent for the session's own access key.
+ * absent for the session's own access key. Without a session, it is the unsecured wallet's owner
+ * key, which the call creates unless `create` is `false`.
  *
- * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` without a session, `E_NOT_FOUND` for an
+ * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` without a session and a wallet, `E_NOT_FOUND` for an
  *   unknown name, and `E_USAGE` for an access key whose private key an agent elsewhere holds.
  */
-export async function signer(context: Context) {
-  const current = await session(context)
+export async function signer(
+  context: Context,
+  options: { create?: boolean } = {},
+): Promise<Signer> {
+  const name = context.keyName
+  // Without a session and a named access key, the unsecured wallet's owner key signs.
+  const current = name ? await session(context) : await optional(context)
+  if (!current) {
+    const wallet = await unsecured(context, options)
+    if (!wallet) throw Errors.notAuthenticated()
+    return {
+      account: wallet.address,
+      address: wallet.key.address,
+      fixed: undefined,
+      name: Wallet.name,
+      wallet,
+    }
+  }
   const accounts = await context.accounts()
   const store = accounts.config.store as Parameters<typeof Keys.list>[0]
-  const name = context.keyName
 
   const login = await Keys.login(store)
   if (!name || name === login?.name) {
@@ -115,11 +176,32 @@ export async function signer(context: Context) {
           cta: [{ command: 'keys refresh', description: 'Approve a new access key' }],
         },
       )
+    const address = (current.accessKey.keyAuthorization?.keyId ??
+      (current.accessKey as { address?: string }).address ??
+      login?.address) as `0x${string}`
+    // A claimed wallet's login key is its former owner key, which the login entry holds, since the
+    // session keeps no material of an access key that the CLI brought.
+    if (login?.privateKey)
+      return {
+        account: account(current),
+        address,
+        fixed: {
+          accessKey: {
+            account: account(current),
+            chainId: current.accessKey.chainId,
+            keyAuthorization: current.accessKey.keyAuthorization,
+            privateKey: login.privateKey,
+          },
+        } as never,
+        name: login.name,
+        wallet: undefined,
+      }
     return {
       account: account(current),
-      address: current.accessKey.keyAuthorization.keyId as `0x${string}`,
+      address,
       fixed: undefined,
       name: login?.name ?? 'login',
+      wallet: undefined,
     }
   }
 
@@ -154,7 +236,21 @@ export async function signer(context: Context) {
       },
     } as never,
     name: entry.name,
+    wallet: undefined,
   }
+}
+
+/** The access key that signs, as {@link signer} returns it. */
+export type Signer = {
+  /** The Tempo Account that the access key acts for. */
+  account: `0x${string}`
+  /** The access key's address, or the owner key's of an unsecured wallet. */
+  address: `0x${string}`
+  /** The session for `accounts.viem(...)` and `accounts.mpp(...)`, absent for the session's own access key. */
+  fixed: Session | undefined
+  name: string
+  /** The unsecured wallet whose owner key signs, absent with a session. */
+  wallet: Wallet.Wallet | undefined
 }
 
 /**

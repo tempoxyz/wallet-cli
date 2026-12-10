@@ -324,13 +324,21 @@ describe('send', () => {
     }
   })
 
-  test('fails with E_NOT_AUTHENTICATED when signed out', async () => {
-    const run = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], {
-      home: Env.home(),
-    })
+  test('sends from the unsecured wallet, which it creates, when signed out', async () => {
+    const home = Env.home()
+    const empty = await Cli.run(['wallet', 'send', '1', 'alphaUSD', recipient, '--yes'], { home })
+    await Cli.run(['wallet', 'fund'], { home })
+    const funded = Number(await balance(home, 'alphaUSD'))
+    const sent = await Cli.run(
+      ['wallet', 'send', '1', 'alphaUSD', recipient, '--fee-token', 'pathUSD', '--yes'],
+      { home },
+    )
 
-    expect(run.exitCode).toBe(4)
-    expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    expect(empty.exitCode).toBe(4)
+    expect(empty.json).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
+    expect(sent.exitCode, sent.stderr).toBe(0)
+    expect(sent.json).toMatchObject({ status: 'success' })
+    expect(Number(await balance(home, 'alphaUSD'))).toBeCloseTo(funded - 1, 6)
   })
 })
 

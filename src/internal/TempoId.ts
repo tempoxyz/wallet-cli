@@ -52,6 +52,7 @@ export async function create(options: create.Options) {
   return Accounts.create({
     chain: network.chainId,
     clientId: options.env?.TEMPO_CLIENT_ID ?? process.env.TEMPO_CLIENT_ID ?? clientId,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
     plugins: [
       device({ onCode: (code) => options.onCode?.(code) }),
       local(),
@@ -67,6 +68,8 @@ export declare namespace create {
   type Options = {
     /** The environment. Defaults to `process.env`. */
     env?: NodeJS.ProcessEnv | undefined
+    /** Calls Tempo ID, such as the claim of an unsecured wallet at `login`. Defaults to the global one. */
+    fetch?: typeof globalThis.fetch | undefined
     /** The settings of the `mpp` plugin, such as `maxAmount`. */
     mpp?: Record<string, unknown> | undefined
     /** The network to act on. */
