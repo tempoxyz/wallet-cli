@@ -69,7 +69,7 @@ describe('keys create', () => {
 
     expect(run.exitCode).toBe(2)
     expect(run.json).toMatchObject({ code: 'E_USAGE' })
-    expect(run.json.cta.commands[0].command).toBe('tempo wallet keys revoke claude')
+    expect(run.json.cta.commands[0].command).toBe('tempo wallet keys revoke claude --local')
   })
 
   test('fails with E_NOT_AUTHENTICATED when signed out', async () => {
@@ -201,7 +201,7 @@ describe('login --name', () => {
     expect(run.json).toMatchObject({
       code: 'E_USAGE',
       message:
-        'An access key named "claude" exists. Log in with another --name, or revoke it first.',
+        'An access key named "claude" exists. Log in with another --name, or remove it from this machine first.',
     })
     expect(await entry('claude')).toMatchObject({ address: before.address, kind: 'local' })
   })
@@ -345,21 +345,19 @@ describe('keys revoke', () => {
 
     expect(unconfirmed.exitCode).toBe(2)
     expect(unconfirmed.json).toMatchObject({ code: 'E_USAGE' })
-    expect(dryRun.json).toMatchObject({ dryRun: true, hash: null, name: 'claude' })
+    expect(dryRun.json).toMatchObject({ dryRun: true, name: 'claude' })
     expect(await entry('claude')).toMatchObject({ revoked: false })
   })
 
-  test("names Tempo ID's connections page, where Tempo ID's policy keeps the revocation", async () => {
+  test("names Tempo ID's connections page, since no owner of the account signs for the CLI", async () => {
     const claude = await entry('claude')
     const run = await Cli.run(['wallet', 'keys', 'revoke', 'claude', '--yes'], { home })
 
-    // Tempo ID signs with the account's cloud wallet only for a page of an app with `tempo-id:sign`.
     expect(run.exitCode).toBe(2)
     expect(run.json).toMatchObject({ code: 'E_USAGE' })
     expect(run.json.message).toContain(`/connections, and revoke "claude" (${claude.address})`)
     expect(run.json.cta.commands.map((command: { command: string }) => command.command)).toEqual([
       'tempo wallet keys revoke claude --local',
-      'tempo wallet logout --revoke',
     ])
     expect(await entry('claude')).toMatchObject({ address: claude.address })
   })
@@ -372,7 +370,7 @@ describe('keys revoke', () => {
     const run = await Cli.run(['wallet', 'keys', 'revoke', 'claude', '--local', '--yes'], { home })
 
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
-    expect(run.json).toMatchObject({ dryRun: false, hash: null, name: 'claude' })
+    expect(run.json).toMatchObject({ dryRun: false, name: 'claude' })
     expect(await entry('claude')).toBeUndefined()
   })
 })
@@ -398,18 +396,28 @@ describe('keys refresh', () => {
   })
 })
 
-describe('logout --revoke', () => {
-  test("ends the CLI's connection, whose cloud wallet revokes each access key on chain", async () => {
+describe('logout --disconnect', () => {
+  test("ends the CLI's connection, and lists its live access keys to revoke on Tempo ID", async () => {
     const own = Env.home()
     await Users.login({ args: ['--limit', '10:pathUSD'], home: own, name: 'laptop' })
+    const laptop = await Cli.run(['wallet', 'keys', 'list'], { home: own })
     // The chain registers an access key with its first transaction, so the login key transacts.
     await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], { home: own })
 
-    const unconfirmed = await Cli.run(['wallet', 'logout', '--revoke'], { home: own })
+    const unconfirmed = await Cli.run(['wallet', 'logout', '--disconnect'], { home: own })
     expect(unconfirmed.exitCode).toBe(2)
 
-    const run = await Cli.run(['wallet', 'logout', '--revoke', '--yes'], { home: own })
+    const run = await Cli.run(['wallet', 'logout', '--disconnect', '--yes'], { home: own })
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
-    expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'], revoked: ['laptop'] })
+    expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'] })
+    const address = laptop.json.keys[0].address.toLowerCase()
+    // The pinned `id-dev` image predates tempoxyz/id#1449: its disconnection revokes the access keys
+    // and lists none, where a later Tempo ID lists the login key. Either way, only the login key.
+    expect(
+      run.json.remaining.every(
+        (key: { address: string; name: string | null }) =>
+          key.address.toLowerCase() === address && key.name === 'laptop',
+      ),
+    ).toMatchInlineSnapshot(`true`)
   })
 })

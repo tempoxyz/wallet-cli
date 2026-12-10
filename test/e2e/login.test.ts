@@ -130,12 +130,12 @@ describe('logout', () => {
 
     expect(unconfirmed.exitCode).toBe(2)
     expect(unconfirmed.json.message).toMatch(/Remove the access keys laptop .* Pass --yes/)
-    expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'], revoked: [] })
+    expect(run.json).toMatchObject({ loggedOut: true, remaining: [], removed: ['laptop'] })
     const after = await Cli.run(['wallet', 'whoami'], { home })
     expect(after.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
   })
 
-  test('--revoke without a session refuses, and keeps the access keys it cannot revoke', async () => {
+  test('--disconnect without a session refuses, and keeps the access keys', async () => {
     const home = Env.home()
     await Users.login({ fund: false, home, name: 'laptop' })
     // The session ends, as one does after its expiry, and the named access keys stay.
@@ -144,11 +144,11 @@ describe('logout', () => {
     for (const key of Object.keys(store)) if (key.startsWith('tempo-id:session:')) delete store[key]
     Fs.writeFileSync(file, JSON.stringify(store))
 
-    const run = await Cli.run(['wallet', 'logout', '--revoke', '--yes'], { home })
+    const run = await Cli.run(['wallet', 'logout', '--disconnect', '--yes'], { home })
 
     expect(run.exitCode).not.toBe(0)
     expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
-    expect(run.json.message).toContain('cannot revoke the access keys, and removes none')
+    expect(run.json.message).toContain('cannot end the connection, and removes no access key')
     expect(JSON.parse(Fs.readFileSync(file, 'utf8'))['tempo-wallet:keys']).toEqual(
       store['tempo-wallet:keys'],
     )

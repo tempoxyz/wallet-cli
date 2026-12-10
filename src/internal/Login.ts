@@ -133,8 +133,15 @@ export async function run(context: Context.Context, options: run.Options): Promi
   // A login key takes the place of an access key of the same name, which would lose its private key.
   if (taken)
     throw Errors.usage(
-      `An access key named "${options.name}" exists. Log in with another --name, or revoke it first.`,
-      { cta: [{ command: `tempo wallet keys revoke ${options.name}`, description: 'Revoke it' }] },
+      `An access key named "${options.name}" exists. Log in with another --name, or remove it from this machine first.`,
+      {
+        cta: [
+          {
+            command: `tempo wallet keys revoke ${options.name} --local`,
+            description: 'Remove it from this machine',
+          },
+        ],
+      },
     )
   const { limits, request } = await Authorization.permissions(context.network, {
     ...options,
