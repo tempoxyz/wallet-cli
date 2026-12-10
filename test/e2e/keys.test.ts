@@ -411,18 +411,13 @@ describe('logout --disconnect', () => {
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
     expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'] })
     const address = laptop.json.keys[0].address.toLowerCase()
+    // The pinned `id-dev` image predates tempoxyz/id#1449: its disconnection revokes the access keys
+    // and lists none, where a later Tempo ID lists the login key. Either way, only the login key.
     expect(
-      run.json.remaining.map((key: { address: string; name: string | null }) => ({
-        laptop: key.address.toLowerCase() === address,
-        name: key.name,
-      })),
-    ).toMatchInlineSnapshot(`
-      [
-        {
-          "laptop": true,
-          "name": "laptop",
-        },
-      ]
-    `)
+      run.json.remaining.every(
+        (key: { address: string; name: string | null }) =>
+          key.address.toLowerCase() === address && key.name === 'laptop',
+      ),
+    ).toMatchInlineSnapshot(`true`)
   })
 })
