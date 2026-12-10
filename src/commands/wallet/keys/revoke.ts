@@ -38,10 +38,8 @@ export default Cli.command({
   output: z.object({
     address: z.string(),
     dryRun: z.boolean(),
-    hash: z.string().nullable().describe('The revocation transaction'),
     name: z.string(),
     network: z.string(),
-    url: z.string().nullable(),
   }),
   render: Human.render,
   async run(c) {
@@ -53,7 +51,7 @@ export default Cli.command({
     const entry = await Keys.get(store, { name: c.args.name })
 
     const base = { address: entry.address, name: entry.name, network: context.network.name }
-    if (c.options.dryRun) return { ...base, dryRun: true, hash: null, url: null }
+    if (c.options.dryRun) return { ...base, dryRun: true }
     if (c.options.local) {
       // The private key leaves this machine for good, so the removal needs confirmation too.
       await Process.confirm(
@@ -62,7 +60,7 @@ export default Cli.command({
       )
       await Keys.remove(store, { name: entry.name })
       if (entry.kind === 'login') await accounts.signOut().catch(() => undefined)
-      return { ...base, dryRun: false, hash: null, url: null }
+      return { ...base, dryRun: false }
     }
 
     // No owner of the account signs for the CLI, so only Tempo ID's connections page revokes.

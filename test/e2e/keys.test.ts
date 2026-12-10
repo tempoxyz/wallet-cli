@@ -345,7 +345,7 @@ describe('keys revoke', () => {
 
     expect(unconfirmed.exitCode).toBe(2)
     expect(unconfirmed.json).toMatchObject({ code: 'E_USAGE' })
-    expect(dryRun.json).toMatchObject({ dryRun: true, hash: null, name: 'claude' })
+    expect(dryRun.json).toMatchObject({ dryRun: true, name: 'claude' })
     expect(await entry('claude')).toMatchObject({ revoked: false })
   })
 
@@ -370,7 +370,7 @@ describe('keys revoke', () => {
     const run = await Cli.run(['wallet', 'keys', 'revoke', 'claude', '--local', '--yes'], { home })
 
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
-    expect(run.json).toMatchObject({ dryRun: false, hash: null, name: 'claude' })
+    expect(run.json).toMatchObject({ dryRun: false, name: 'claude' })
     expect(await entry('claude')).toBeUndefined()
   })
 })
