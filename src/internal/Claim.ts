@@ -75,8 +75,9 @@ export function handler(options: handler.Options) {
       const answer = (await response
         .clone()
         .json()
-        .catch(() => undefined)) as { claim?: Pending; error?: string } | undefined
-      if (answer?.error !== 'claim_pending' || !answer.claim) return response
+        .catch(() => undefined)) as { claim?: Pending; error?: string; reason?: string } | undefined
+      const code = answer?.reason ?? answer?.error
+      if (code !== 'claim_pending' || !answer?.claim) return response
 
       const pending = answer.claim
       const digest = await verify(pending, { accessKey: state.accessKey, network, wallet }).catch(
@@ -100,11 +101,14 @@ export function handler(options: handler.Options) {
       const refusal = (await submitted.json().catch(() => ({}))) as {
         error?: string
         error_description?: string
+        reason?: string
       }
+      // Tempo ID names the cause in `reason`, under a generic `error`.
+      const reason = refusal.reason ?? refusal.error
       // An expired claim's next poll prepares a fresh transaction.
-      if (refusal.error === 'claim_expired' || submitted.status === 404 || submitted.status === 410)
+      if (reason === 'claim_expired' || submitted.status === 404 || submitted.status === 410)
         return Response.json({ error: 'authorization_pending' }, { status: 400 })
-      if (refusal.error === 'claim_conflict')
+      if (reason === 'claim_conflict' || submitted.status === 409)
         return refuse(
           Errors.from(
             'E_RUNTIME',
@@ -114,7 +118,7 @@ export function handler(options: handler.Options) {
       return refuse(
         Errors.from(
           'E_RUNTIME',
-          `Tempo ID refused the claim of the wallet ${wallet.address} with ${refusal.error ?? `HTTP ${submitted.status}`}${refusal.error_description ? `: ${refusal.error_description}` : ''}. The wallet stays unsecured on this machine.`,
+          `Tempo ID refused the claim of the wallet ${wallet.address} with ${reason ?? `HTTP ${submitted.status}`}${refusal.error_description ? `: ${refusal.error_description}` : ''}. The wallet stays unsecured on this machine.`,
         ),
       )
     },
