@@ -410,11 +410,19 @@ describe('logout --disconnect', () => {
     const run = await Cli.run(['wallet', 'logout', '--disconnect', '--yes'], { home: own })
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
     expect(run.json).toMatchObject({ loggedOut: true, removed: ['laptop'] })
+    const address = laptop.json.keys[0].address.toLowerCase()
     expect(
-      run.json.remaining.map((key: { address: string; name: string | null }) => [
-        key.address.toLowerCase(),
-        key.name,
-      ]),
-    ).toEqual([[laptop.json.keys[0].address.toLowerCase(), 'laptop']])
+      run.json.remaining.map((key: { address: string; name: string | null }) => ({
+        laptop: key.address.toLowerCase() === address,
+        name: key.name,
+      })),
+    ).toMatchInlineSnapshot(`
+      [
+        {
+          "laptop": true,
+          "name": "laptop",
+        },
+      ]
+    `)
   })
 })
