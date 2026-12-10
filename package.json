@@ -27,7 +27,7 @@
   },
   "name": "tempo-wallet",
   "type": "module",
-  "version": "0.17.0",
+  "version": "1.0.0",
   "private": true,
   "description": "The Tempo wallet and request CLIs, signed in with Tempo ID.",
   "license": "MIT OR Apache-2.0",
