@@ -1,7 +1,7 @@
 catalog:
-  '@types/node': 26.5.1
+  '@types/node': 26.6.11
   accounts: 1.32.20261209220841
-  bun: 1.4.4
+  bun: 1.4.5
   incur: 0.12.1
   machine-fetch: 0.6.0
   mppx: 0.22.8
