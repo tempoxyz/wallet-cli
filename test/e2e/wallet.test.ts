@@ -103,9 +103,7 @@ describe('unsecured wallet', () => {
   })
 })
 
-// Claims need a Tempo ID that answers the device grant's `claim` with `claim_pending`. Set
-// TEMPO_ID_CLAIMS=1 once the stack's Tempo ID image serves them.
-describe.skipIf(!process.env.TEMPO_ID_CLAIMS)('login claims the unsecured wallet', () => {
+describe('login claims the unsecured wallet', () => {
   test('the passkey owns the account, which keeps its address, its funds, and its key as the login key', async () => {
     const home = Env.home()
     const fund = await Cli.run(['wallet', 'fund'], { home })

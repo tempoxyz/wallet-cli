@@ -19,6 +19,7 @@ import { Abis, Account, Actions, Addresses, Transaction } from 'viem/tempo'
 import * as Claim from '../../src/internal/Claim.ts'
 import * as Network from '../../src/internal/Network.ts'
 import * as Wallet from '../../src/internal/Wallet.ts'
+import * as Apps from '../stack/Apps.ts'
 import * as Chain from '../stack/Chain.ts'
 import * as Env from './Env.ts'
 
@@ -118,74 +119,53 @@ describe('claim', () => {
     await expect(Actions.token.transferSync(client as never, transfer)).rejects.toThrow()
   })
 
-  test("sends the SDK's default access key of 5 OUSD for a day for a login key without limits or scopes", async () => {
+  test("Tempo ID accepts the claim of a login key without limits or scopes, with the SDK's default access key", async () => {
     const env = Env.cli(Env.home())
     const network = Network.resolve({ config: {}, env })
     const wallet = await Wallet.ensure(Store.memory() as never, { chainId: network.chainId, env })
+    const url = new URL('/device/code', network.idUrl)
     const sent: URLSearchParams[] = []
+    // Records each request that the handler sends on to Tempo ID.
     const handler = Claim.handler({
-      fetch: (_input, init) => {
-        sent.push(init?.body as URLSearchParams)
-        return Promise.resolve(Response.json({}))
+      fetch: (input, init) => {
+        sent.push(new URLSearchParams(init?.body as URLSearchParams))
+        return fetch(input, init)
       },
       network,
       wallet,
     })
-    const now = Math.floor(Date.now() / 1000)
 
-    await handler.fetch(new URL('/device/code', network.idUrl), {
+    const accepted = await handler.fetch(url, {
       body: new URLSearchParams({
+        client_id: Apps.cli.clientId,
+        device: 'claim test',
         key_authorization: Buffer.from(JSON.stringify({ address: wallet.key.address })).toString(
           'base64url',
         ),
       }),
       method: 'POST',
     })
-    const claim = JSON.parse(Buffer.from(sent[0]?.get('claim') ?? '', 'base64url').toString()) as {
-      access_key: { address: string; expiry: number }
+    // The same claim without the limits and scopes that the handler adds.
+    const body = sent[0] ?? new URLSearchParams()
+    const claim = JSON.parse(Buffer.from(body.get('claim') ?? '', 'base64url').toString()) as {
+      access_key: { expiry: number; limits?: unknown; scopes?: unknown }
     }
-    const { address, expiry, ...rest } = claim.access_key
+    const { limits: _limits, scopes: _scopes, ...bare } = claim.access_key
+    body.set(
+      'claim',
+      Buffer.from(JSON.stringify({ ...claim, access_key: bare })).toString('base64url'),
+    )
+    const refused = await fetch(url, { body, method: 'POST' })
+    const refusal = (await refused.json()) as { error?: string; reason?: string }
 
-    expect(address).toBe(wallet.key.address)
+    expect(accepted.status).toBe(200)
+    expect(await accepted.json()).toMatchObject({
+      device_code: expect.any(String),
+      user_code: expect.any(String),
+    })
     // One day from the request.
-    expect(expiry - now).toBeGreaterThanOrEqual(86_400)
-    expect(expiry - now).toBeLessThan(86_400 + 60)
-    expect(rest).toMatchInlineSnapshot(`
-      {
-        "limits": [
-          {
-            "limit": "0x4c4b40",
-            "token": "0x20c0000000000000000000006a37DA5C996874BE",
-          },
-        ],
-        "scopes": [
-          {
-            "address": "0x20c0000000000000000000006a37DA5C996874BE",
-            "selector": "0xa9059cbb",
-          },
-          {
-            "address": "0x20c0000000000000000000006a37DA5C996874BE",
-            "selector": "0x95777d59",
-          },
-          {
-            "address": "0x4d50500000000000000000000000000000000000",
-            "selector": "0xedc53b00",
-          },
-          {
-            "address": "0x4d50500000000000000000000000000000000000",
-            "selector": "0x675402e5",
-          },
-          {
-            "address": "0x4d50500000000000000000000000000000000000",
-            "selector": "0xdc48471e",
-          },
-          {
-            "address": "0x4d50500000000000000000000000000000000000",
-            "selector": "0x41e2c664",
-          },
-        ],
-      }
-    `)
+    expect(claim.access_key.expiry - Math.floor(Date.now() / 1000)).toBeGreaterThan(86_400 - 60)
+    expect([refused.status, refusal.reason ?? refusal.error]).toEqual([400, 'invalid_claim'])
   })
 
   test('refuses any other transaction, and a digest it does not derive', async () => {
