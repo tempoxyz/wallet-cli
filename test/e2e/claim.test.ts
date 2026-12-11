@@ -118,6 +118,76 @@ describe('claim', () => {
     await expect(Actions.token.transferSync(client as never, transfer)).rejects.toThrow()
   })
 
+  test("sends the SDK's default access key of 5 OUSD for a day for a login key without limits or scopes", async () => {
+    const env = Env.cli(Env.home())
+    const network = Network.resolve({ config: {}, env })
+    const wallet = await Wallet.ensure(Store.memory() as never, { chainId: network.chainId, env })
+    const sent: URLSearchParams[] = []
+    const handler = Claim.handler({
+      fetch: (_input, init) => {
+        sent.push(init?.body as URLSearchParams)
+        return Promise.resolve(Response.json({}))
+      },
+      network,
+      wallet,
+    })
+    const now = Math.floor(Date.now() / 1000)
+
+    await handler.fetch(new URL('/device/code', network.idUrl), {
+      body: new URLSearchParams({
+        key_authorization: Buffer.from(JSON.stringify({ address: wallet.key.address })).toString(
+          'base64url',
+        ),
+      }),
+      method: 'POST',
+    })
+    const claim = JSON.parse(Buffer.from(sent[0]?.get('claim') ?? '', 'base64url').toString()) as {
+      access_key: { address: string; expiry: number }
+    }
+    const { address, expiry, ...rest } = claim.access_key
+
+    expect(address).toBe(wallet.key.address)
+    // One day from the request.
+    expect(expiry - now).toBeGreaterThanOrEqual(86_400)
+    expect(expiry - now).toBeLessThan(86_400 + 60)
+    expect(rest).toMatchInlineSnapshot(`
+      {
+        "limits": [
+          {
+            "limit": "0x4c4b40",
+            "token": "0x20c0000000000000000000006a37DA5C996874BE",
+          },
+        ],
+        "scopes": [
+          {
+            "address": "0x20c0000000000000000000006a37DA5C996874BE",
+            "selector": "0xa9059cbb",
+          },
+          {
+            "address": "0x20c0000000000000000000006a37DA5C996874BE",
+            "selector": "0x95777d59",
+          },
+          {
+            "address": "0x4d50500000000000000000000000000000000000",
+            "selector": "0xedc53b00",
+          },
+          {
+            "address": "0x4d50500000000000000000000000000000000000",
+            "selector": "0x675402e5",
+          },
+          {
+            "address": "0x4d50500000000000000000000000000000000000",
+            "selector": "0xdc48471e",
+          },
+          {
+            "address": "0x4d50500000000000000000000000000000000000",
+            "selector": "0x41e2c664",
+          },
+        ],
+      }
+    `)
+  })
+
   test('refuses any other transaction, and a digest it does not derive', async () => {
     const context = await setup()
     const { network, wallet } = context
