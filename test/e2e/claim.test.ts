@@ -119,6 +119,52 @@ describe('claim', () => {
     await expect(Actions.token.transferSync(client as never, transfer)).rejects.toThrow()
   })
 
+  test('refuses any other transaction, and a digest it does not derive', async () => {
+    const context = await setup()
+    const { network, wallet } = context
+    const passkey = privateKeyToAccount(generatePrivateKey()).address
+    const admin = {
+      data: encodeFunctionData({
+        abi: Abis.accountKeychain,
+        args: [wallet.key.address, 0, `0x${'00'.repeat(32)}`],
+        functionName: 'authorizeAdminKey',
+      } as never),
+      to: Addresses.accountKeychain,
+    }
+    const { accessKey, calls, request, transaction } = await prepare({ ...context, passkey })
+    const [authorize, update] = calls
+    const cases = {
+      admin: [admin, update],
+      extra: [authorize, { data: '0x', to: Chain.tokens.pathUsd }, update],
+      owner: [authorize],
+      value: [{ ...authorize, value: 1n }, update],
+    }
+
+    for (const [name, changed] of Object.entries(cases)) {
+      const tampered = await serialize({ ...(request as object), calls: changed })
+      await expect(
+        Claim.verify(
+          { digest: undefined as never, id: 'claim', transaction: tampered },
+          { accessKey, network, wallet },
+        ),
+        name,
+      ).rejects.toMatchObject({ code: 'E_RUNTIME' })
+    }
+
+    await expect(
+      Claim.verify(
+        { digest: `0x${'11'.repeat(32)}`, id: 'claim', transaction },
+        { accessKey, network, wallet },
+      ),
+    ).rejects.toMatchObject({ code: 'E_RUNTIME' })
+  })
+})
+
+// Claims need a Tempo ID that answers the device grant's `claim` with `claim_pending`. Set
+// TEMPO_ID_CLAIMS=1 once the stack's Tempo ID image serves them, such as tempoxyz/id#1511's
+// `id-dev:41f3ee0804933f37c0b4005729d70448c4f1e9e6`. That image holds only passkey owners
+// (tempoxyz/id#1449), so the stack's server-owned users need a passkey first.
+describe.skipIf(!process.env.TEMPO_ID_CLAIMS)('claim on Tempo ID', () => {
   test("Tempo ID accepts the claim of a login key without limits or scopes, with the SDK's default access key", async () => {
     const env = Env.cli(Env.home())
     const network = Network.resolve({ config: {}, env })
@@ -166,45 +212,5 @@ describe('claim', () => {
     // One day from the request.
     expect(claim.access_key.expiry - Math.floor(Date.now() / 1000)).toBeGreaterThan(86_400 - 60)
     expect([refused.status, refusal.reason ?? refusal.error]).toEqual([400, 'invalid_claim'])
-  })
-
-  test('refuses any other transaction, and a digest it does not derive', async () => {
-    const context = await setup()
-    const { network, wallet } = context
-    const passkey = privateKeyToAccount(generatePrivateKey()).address
-    const admin = {
-      data: encodeFunctionData({
-        abi: Abis.accountKeychain,
-        args: [wallet.key.address, 0, `0x${'00'.repeat(32)}`],
-        functionName: 'authorizeAdminKey',
-      } as never),
-      to: Addresses.accountKeychain,
-    }
-    const { accessKey, calls, request, transaction } = await prepare({ ...context, passkey })
-    const [authorize, update] = calls
-    const cases = {
-      admin: [admin, update],
-      extra: [authorize, { data: '0x', to: Chain.tokens.pathUsd }, update],
-      owner: [authorize],
-      value: [{ ...authorize, value: 1n }, update],
-    }
-
-    for (const [name, changed] of Object.entries(cases)) {
-      const tampered = await serialize({ ...(request as object), calls: changed })
-      await expect(
-        Claim.verify(
-          { digest: undefined as never, id: 'claim', transaction: tampered },
-          { accessKey, network, wallet },
-        ),
-        name,
-      ).rejects.toMatchObject({ code: 'E_RUNTIME' })
-    }
-
-    await expect(
-      Claim.verify(
-        { digest: `0x${'11'.repeat(32)}`, id: 'claim', transaction },
-        { accessKey, network, wallet },
-      ),
-    ).rejects.toMatchObject({ code: 'E_RUNTIME' })
   })
 })

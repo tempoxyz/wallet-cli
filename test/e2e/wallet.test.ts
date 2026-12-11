@@ -103,7 +103,11 @@ describe('unsecured wallet', () => {
   })
 })
 
-describe('login claims the unsecured wallet', () => {
+// Claims need a Tempo ID that answers the device grant's `claim` with `claim_pending`. Set
+// TEMPO_ID_CLAIMS=1 once the stack's Tempo ID image serves them, such as tempoxyz/id#1511's
+// `id-dev:41f3ee0804933f37c0b4005729d70448c4f1e9e6`. That image holds only passkey owners
+// (tempoxyz/id#1449), so the stack's server-owned users need a passkey first.
+describe.skipIf(!process.env.TEMPO_ID_CLAIMS)('login claims the unsecured wallet', () => {
   test('the passkey owns the account, which keeps its address, its funds, and its key as the login key', async () => {
     const home = Env.home()
     const fund = await Cli.run(['wallet', 'fund'], { home })
