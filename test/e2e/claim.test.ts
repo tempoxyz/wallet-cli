@@ -19,6 +19,7 @@ import { Abis, Account, Actions, Addresses, Transaction } from 'viem/tempo'
 import * as Claim from '../../src/internal/Claim.ts'
 import * as Network from '../../src/internal/Network.ts'
 import * as Wallet from '../../src/internal/Wallet.ts'
+import * as Apps from '../stack/Apps.ts'
 import * as Chain from '../stack/Chain.ts'
 import * as Env from './Env.ts'
 
@@ -156,5 +157,60 @@ describe('claim', () => {
         { accessKey, network, wallet },
       ),
     ).rejects.toMatchObject({ code: 'E_RUNTIME' })
+  })
+})
+
+// Claims need a Tempo ID that answers the device grant's `claim` with `claim_pending`. Set
+// TEMPO_ID_CLAIMS=1 once the stack's Tempo ID image serves them, such as tempoxyz/id#1511's
+// `id-dev:41f3ee0804933f37c0b4005729d70448c4f1e9e6`. That image holds only passkey owners
+// (tempoxyz/id#1449), so the stack's server-owned users need a passkey first.
+describe.skipIf(!process.env.TEMPO_ID_CLAIMS)('claim on Tempo ID', () => {
+  test("Tempo ID accepts the claim of a login key without limits or scopes, with the SDK's default access key", async () => {
+    const env = Env.cli(Env.home())
+    const network = Network.resolve({ config: {}, env })
+    const wallet = await Wallet.ensure(Store.memory() as never, { chainId: network.chainId, env })
+    const url = new URL('/device/code', network.idUrl)
+    const sent: URLSearchParams[] = []
+    // Records each request that the handler sends on to Tempo ID.
+    const handler = Claim.handler({
+      fetch: (input, init) => {
+        sent.push(new URLSearchParams(init?.body as URLSearchParams))
+        return fetch(input, init)
+      },
+      network,
+      wallet,
+    })
+
+    const accepted = await handler.fetch(url, {
+      body: new URLSearchParams({
+        client_id: Apps.cli.clientId,
+        device: 'claim test',
+        key_authorization: Buffer.from(JSON.stringify({ address: wallet.key.address })).toString(
+          'base64url',
+        ),
+      }),
+      method: 'POST',
+    })
+    // The same claim without the limits and scopes that the handler adds.
+    const body = sent[0] ?? new URLSearchParams()
+    const claim = JSON.parse(Buffer.from(body.get('claim') ?? '', 'base64url').toString()) as {
+      access_key: { expiry: number; limits?: unknown; scopes?: unknown }
+    }
+    const { limits: _limits, scopes: _scopes, ...bare } = claim.access_key
+    body.set(
+      'claim',
+      Buffer.from(JSON.stringify({ ...claim, access_key: bare })).toString('base64url'),
+    )
+    const refused = await fetch(url, { body, method: 'POST' })
+    const refusal = (await refused.json()) as { error?: string; reason?: string }
+
+    expect(accepted.status).toBe(200)
+    expect(await accepted.json()).toMatchObject({
+      device_code: expect.any(String),
+      user_code: expect.any(String),
+    })
+    // One day from the request.
+    expect(claim.access_key.expiry - Math.floor(Date.now() / 1000)).toBeGreaterThan(86_400 - 60)
+    expect([refused.status, refusal.reason ?? refusal.error]).toEqual([400, 'invalid_claim'])
   })
 })
