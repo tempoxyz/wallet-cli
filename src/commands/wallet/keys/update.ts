@@ -50,7 +50,7 @@ export default Cli.command({
         value,
       })),
     )
-    const kept = entry.limits
+    const kept = (entry.limits ?? [])
       .filter((limit) => !updates.some((update) => update.token === limit.token))
       .map((limit) => `${limit.limit}:${limit.token}${limit.period ? `/${limit.period}` : ''}`)
 

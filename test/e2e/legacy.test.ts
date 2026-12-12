@@ -37,9 +37,9 @@ async function create(name: string, args: readonly string[]) {
   return run
 }
 
-/** Returns the key authorization that `keys create` saved for `name`, in the node's RPC format. */
-function authorization(name: string) {
-  const store = Json.parse(Fs.readFileSync(Path.join(home, 'id', 'store.local.json'), 'utf8'))
+/** Returns the key authorization that this CLI's store in `dir` holds for `name`, in the node's RPC format. */
+function authorization(name: string, dir = home) {
+  const store = Json.parse(Fs.readFileSync(Path.join(dir, 'id', 'store.local.json'), 'utf8'))
   const keys = Object.entries(store as Record<string, unknown>).find(([item]) =>
     item.endsWith('tempo-wallet:keys'),
   )?.[1] as { value: { keyAuthorization: KeyAuthorization.Rpc; name: string }[] }
@@ -214,6 +214,82 @@ describe("the earlier CLI's store", () => {
 
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
     expect(run.json).toMatchObject({ status: 'success' })
+  })
+
+  test('copies an access key without limits as unlimited, and signs with it', async () => {
+    const other = Env.home()
+    await Users.login({ fund: false, home: other, name: 'desktop', user: login.user })
+    write(other, [{ ...secp256k1.record, keyAuthorization: undefined, limits: undefined }])
+
+    const { keys } = await copied(other)
+    const run = await Cli.run(
+      ['wallet', 'send', '0.1', 'pathUSD', recipient, '--yes', '--key', secp256k1.name],
+      { home: other },
+    )
+
+    expect(keys).toEqual([
+      expect.objectContaining({ kind: 'local', limits: null, name: secp256k1.name }),
+    ])
+    expect(authorization(secp256k1.name, other)).not.toHaveProperty('limits')
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(run.json).toMatchObject({ status: 'success' })
+  })
+
+  test('copies an empty list of limits as unlimited, unless the record holds the exact permissions', async () => {
+    // An earlier CLI that recorded no permissions did not say whether an empty list is whole.
+    const unknown = Env.home()
+    const exact = Env.home()
+    await Users.login({ fund: false, home: unknown, name: 'desktop', user: login.user })
+    await Users.login({ fund: false, home: exact, name: 'server', user: login.user })
+    const record = { ...p256.record, keyAuthorization: undefined, limits: [] }
+    write(unknown, [{ ...record, permissionSemantics: undefined }])
+    write(exact, [{ ...record, permissionSemantics: 1 }])
+
+    const { keys: unlimited } = await copied(unknown)
+    const { keys: spendless } = await copied(exact)
+
+    expect(unlimited).toEqual([expect.objectContaining({ limits: null, name: p256.name })])
+    expect(authorization(p256.name, unknown)).not.toHaveProperty('limits')
+    expect(spendless).toEqual([expect.objectContaining({ limits: [], name: p256.name })])
+    expect(authorization(p256.name, exact)).toMatchObject({ limits: [] })
+  })
+
+  test('repairs a copy that holds an empty list for an access key without limits', async () => {
+    const other = Env.home()
+    await Users.login({ fund: false, home: other, name: 'desktop', user: login.user })
+    write(other, [secp256k1.record])
+    const { keys: before } = await copied(other)
+
+    // Rewrite the copy as an earlier version made it, and the earlier CLI's record as it holds it.
+    const file = Path.join(other, 'id', 'store.local.json')
+    const store = Json.parse(Fs.readFileSync(file, 'utf8')) as Record<
+      string,
+      { value: { keyAuthorization: KeyAuthorization.Rpc; name: string }[] }
+    >
+    const item = Object.keys(store).find((item) => item.endsWith('tempo-wallet:keys'))!
+    store[item]!.value = store[item]!.value.map((key) =>
+      key.name === secp256k1.name
+        ? { ...key, keyAuthorization: { ...key.keyAuthorization, limits: [] }, limits: [] }
+        : key,
+    )
+    Fs.writeFileSync(file, Json.stringify(store))
+    write(other, [{ ...secp256k1.record, keyAuthorization: undefined, limits: undefined }])
+    const broken = authorization(secp256k1.name, other)
+    const { keys: after } = await copied(other)
+
+    expect(before).toEqual([
+      expect.objectContaining({ limits: [expect.objectContaining({ limit: '5' })] }),
+    ])
+    expect(broken).toMatchObject({ limits: [] })
+    expect(after).toEqual([
+      expect.objectContaining({
+        address: secp256k1.address,
+        kind: 'local',
+        limits: null,
+        name: secp256k1.name,
+      }),
+    ])
+    expect(authorization(secp256k1.name, other)).not.toHaveProperty('limits')
   })
 
   test('skips an access key of another account', async () => {

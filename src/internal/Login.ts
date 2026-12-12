@@ -178,7 +178,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
     accessKey: {
       address: entry.address,
       expiresAt: Authorization.iso(entry.expiresAt),
-      limits: [...entry.limits],
+      limits: [...(entry.limits ?? [])],
       name: entry.name,
     },
     account: entry.account,
