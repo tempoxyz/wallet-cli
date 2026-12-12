@@ -170,6 +170,26 @@ describe('swap', () => {
     expect(run.json).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
   })
 
+  test('fails with E_INSUFFICIENT_FUNDS when the fee takes the swap over the balance', async () => {
+    const other = Env.home()
+    const { account } = await Users.login({
+      args: ['--limit', '5:pathUSD', '--scope', 'dex'],
+      fund: false,
+      home: other,
+    })
+    const sent = await Cli.run(['wallet', 'send', '1', 'pathUSD', account, '--yes'], { home })
+    const run = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--dry-run'], {
+      home: other,
+    })
+
+    expect(sent.json).toMatchObject({ status: 'success' })
+    expect(run.exitCode, run.stdout).toBe(4)
+    expect(run.json).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
+    expect(run.json.message).toMatch(
+      /^The pathUSD balance is too low: the swap needs up to 1\.\d+, and the balance is 1\./,
+    )
+  })
+
   test('fails with E_USAGE for an amount above the liquidity', async () => {
     const run = await Cli.run(
       ['wallet', 'swap', '100000000', 'pathUSD', 'alphaUSD', '--exact-out', '--dry-run'],
@@ -212,6 +232,46 @@ describe('swap', () => {
       expect(run.exitCode, args.join(' ')).toBe(2)
       expect(run.json).toMatchObject({ code: 'E_USAGE' })
     }
+  })
+})
+
+describe('swap at the limit of the access key', () => {
+  let home: string
+
+  beforeAll(async () => {
+    home = Env.home()
+    await Users.login({ args: ['--limit', '5:pathUSD', '--scope', 'dex'], home })
+  })
+
+  test('fails with E_LIMIT_EXCEEDED when the fee takes the swap over the limit, and sends nothing', async () => {
+    // The `approve` and the swap each spend 2.5 of the limit of 5, and the fee comes on top.
+    const before = await balance(home, 'pathUSD')
+    const swap = ['wallet', 'swap', '2.5', 'pathUSD', 'alphaUSD']
+    const dryRun = await Cli.run([...swap, '--dry-run'], { home })
+    const yes = await Cli.run([...swap, '--yes'], { home })
+
+    for (const run of [dryRun, yes]) {
+      expect(run.exitCode, run.stdout).toBe(4)
+      expect(run.json).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+      expect(run.json.message).toMatch(
+        /^The swap needs up to 5\.\d+ pathUSD of the limit of the access key, and 5 is left\./,
+      )
+    }
+    expect(await balance(home, 'pathUSD')).toBe(before)
+  })
+
+  test('counts what the chain left of the limit after a swap', async () => {
+    const swapped = await Cli.run(['wallet', 'swap', '2', 'pathUSD', 'alphaUSD', '--yes'], {
+      home,
+    })
+    const over = await Cli.run(['wallet', 'swap', '0.5', 'pathUSD', 'alphaUSD', '--dry-run'], {
+      home,
+    })
+
+    expect(swapped.json).toMatchObject({ status: 'success' })
+    expect(over.exitCode, over.stdout).toBe(4)
+    expect(over.json).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+    expect(over.json.message).toMatch(/needs up to 1\.\d+ pathUSD .+, and 0\.9\d+ is left\./)
   })
 })
 
