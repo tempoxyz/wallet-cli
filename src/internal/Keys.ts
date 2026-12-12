@@ -31,8 +31,11 @@ export type Entry = {
    * an agent that sent only its public key.
    */
   kind: 'external' | 'local' | 'login'
-  /** The spending limits that the user approved, in token units. */
-  limits: readonly Limit[]
+  /**
+   * The spending limits that the user approved, in token units. Absent for an access key without
+   * limits, which spends any amount of any token.
+   */
+  limits?: readonly Limit[] | undefined
   /** The name, unique on the network. */
   name: string
   /** The access key's secp256k1 private key. Present only for `local`, in place of `jwk`. */

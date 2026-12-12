@@ -153,7 +153,11 @@ export async function calls(
   ]
 }
 
-/** The fields of a signed key authorization that output shows. */
+/**
+ * The fields of a signed key authorization that output shows. `limits` is `undefined` for an
+ * authorization without a list of limits, which spends any amount, and an empty list spends
+ * nothing.
+ */
 export function read(keyAuthorization: {
   expiry?: string | null | undefined
   keyId: string
@@ -166,7 +170,7 @@ export function read(keyAuthorization: {
   return {
     address: keyAuthorization.keyId as `0x${string}`,
     expiresAt: expiry > 0 ? expiry * 1000 : undefined,
-    limits: (keyAuthorization.limits ?? []).map((limit) => ({
+    limits: keyAuthorization.limits?.map((limit) => ({
       limit: Tokens.format(BigInt(limit.limit)),
       ...(limit.period && BigInt(limit.period) > 0n ? { period: `${BigInt(limit.period)}s` } : {}),
       token: limit.token as `0x${string}`,
@@ -177,11 +181,11 @@ export function read(keyAuthorization: {
 /**
  * Returns the limits that the chain enforces: each signed limit of `signed`, as {@link read}
  * returns them. A requested limit of `requested` that matches a signed one keeps its own form,
- * such as the period `1d`, and the symbol that it names.
+ * such as the period `1d`, and the symbol that it names. Returns `undefined` for no signed list.
  */
 export function approved(
   requested: readonly Keys.Limit[],
-  signed: ReturnType<typeof read>['limits'],
+  signed: ReturnType<typeof read>['limits'] | undefined,
 ) {
   const units = { d: 86_400, h: 3_600, m: 60, s: 1, w: 604_800 } as const
   const seconds = (period: string | undefined) => {
@@ -189,7 +193,7 @@ export function approved(
     const match = /^(\d+)([dhmsw])$/.exec(period)
     return match ? Number(match[1]) * units[match[2] as keyof typeof units] : Number.NaN
   }
-  return signed.map((limit): Keys.Limit => {
+  return signed?.map((limit): Keys.Limit => {
     const asked = requested.find((entry) => entry.token.toLowerCase() === limit.token.toLowerCase())
     if (
       asked &&

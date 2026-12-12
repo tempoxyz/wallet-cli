@@ -28,7 +28,12 @@ export default Cli.command({
       .object({
         address: z.string(),
         expiresAt: z.string().nullable(),
-        limits: z.array(Output.limit.extend({ remaining: z.string().nullable() })),
+        limits: z
+          .array(Output.limit.extend({ remaining: z.string().nullable() }))
+          .nullable()
+          .describe(
+            'The spending limits, or null for an access key without limits, which spends any amount',
+          ),
         name: z.string(),
         published: z
           .boolean()
@@ -56,7 +61,7 @@ export default Cli.command({
   render(data) {
     const { key, remotePayer } = data
     const amounts = Render.align(data.balances.map((balance) => balance.amount))
-    const limits = key?.limits.map((limit) => {
+    const limits = key?.limits?.map((limit) => {
       const period = limit.period ? ` per ${limit.period}` : ''
       const left = limit.remaining === null ? '' : `, ${limit.remaining} left`
       return `${Render.amount(limit.limit, limit.symbol)}${period}${left}`
@@ -75,6 +80,7 @@ export default Cli.command({
           key ? `${Render.paint('bold', key.name)}  ${Render.paint('dim', key.address)}` : 'none',
         ],
         ['Expires', expires],
+        ...(key?.limits === null ? [['Limits', 'unlimited'] as const] : []),
         ...(limits ?? []).map((limit, index) => [index ? '' : 'Limits', limit] as const),
         ['Stored', `${data.keys} named access ${data.keys === 1 ? 'key' : 'keys'}`],
         ['Remote payer', remotePayer ? `${remotePayer.address}${payer ? `  ${payer}` : ''}` : null],
@@ -110,7 +116,7 @@ export default Cli.command({
         ? Rpc.accessKey(context.network, {
             account,
             address: signer.address,
-            tokens: entry?.limits.map((limit) => limit.token) ?? [],
+            tokens: entry?.limits?.map((limit) => limit.token) ?? [],
           })
         : undefined,
       Promise.all(
@@ -138,19 +144,20 @@ export default Cli.command({
           ? {
               address: signer.address,
               expiresAt: Authorization.iso(entry.expiresAt),
-              limits: entry.limits.map((limit, index) => {
-                const amount = state?.remaining[index]?.amount
-                return {
-                  ...limit,
-                  // Before its first transaction, the chain holds no limit, so the whole limit is left.
-                  remaining:
-                    state?.published === false
-                      ? limit.limit
-                      : amount === undefined
-                        ? null
-                        : Tokens.format(amount),
-                }
-              }),
+              limits:
+                entry.limits?.map((limit, index) => {
+                  const amount = state?.remaining[index]?.amount
+                  return {
+                    ...limit,
+                    // Before its first transaction, the chain holds no limit, so the whole limit is left.
+                    remaining:
+                      state?.published === false
+                        ? limit.limit
+                        : amount === undefined
+                          ? null
+                          : Tokens.format(amount),
+                  }
+                }) ?? null,
               name: entry.name,
               published: state ? (state.published ?? null) : null,
             }

@@ -114,7 +114,7 @@ export default Cli.command({
         key: {
           address: entry.address,
           expiresAt: Authorization.iso(entry.expiresAt),
-          limits: [...entry.limits],
+          limits: [...(entry.limits ?? [])],
           name,
         },
         name: 'tempo-wallet',
