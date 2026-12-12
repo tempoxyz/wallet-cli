@@ -216,14 +216,20 @@ describe('swap', () => {
 })
 
 describe('swap without --scope dex', () => {
-  test('fails with E_USAGE, and names --scope dex', async () => {
+  test('fails with E_USAGE before the prompt and in --dry-run, and names --scope dex', async () => {
     const home = Env.home()
     await Users.login({ args: ['--limit', '50:pathUSD'], home })
-    const run = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--yes'], { home })
+    const swap = ['wallet', 'swap', '1', 'pathUSD', 'alphaUSD']
+    const dryRun = await Cli.run([...swap, '--dry-run'], { home })
+    // Without --yes and without a terminal, a check after the prompt would fail with "Pass --yes".
+    const prompt = await Cli.run(swap, { home })
+    const yes = await Cli.run([...swap, '--yes'], { home })
 
-    expect(run.exitCode).toBe(2)
-    expect(run.json).toMatchObject({ code: 'E_USAGE' })
-    expect(run.json.message).toMatch(/--scope dex/)
+    for (const run of [dryRun, prompt, yes]) {
+      expect(run.exitCode, run.stdout).toBe(2)
+      expect(run.json).toMatchObject({ code: 'E_USAGE' })
+      expect(run.json.message).toMatch(/--scope dex/)
+    }
   })
 
   test('login refuses --scope mach on the local chain', async () => {
