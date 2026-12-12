@@ -49,6 +49,11 @@ export async function probe(url: string, options: { timeout?: number | undefined
 /** The chain's state of an access key. */
 export type AccessKeyState = {
   /**
+   * Whether the chain enforces the limits of the access key. `false` for an access key without
+   * limits, and for one that the chain does not hold. `undefined` when the read failed.
+   */
+  limited: boolean | undefined
+  /**
    * Whether the chain registered the access key. An access key registers with its first
    * transaction. `undefined` when the read failed.
    */
@@ -60,8 +65,8 @@ export type AccessKeyState = {
 }
 
 /**
- * Reads the chain's state of the access key `address` of `account`: whether it is registered or
- * revoked, and the amount left of each token in `tokens`. All reads go out in one batch.
+ * Reads the chain's state of the access key `address` of `account`: whether it is registered,
+ * limited, or revoked, and the amount left of each token in `tokens`. All reads go out in one batch.
  */
 export async function accessKey(
   network: Network.Network,
@@ -85,6 +90,7 @@ export async function accessKey(
   ])
   const zero = '0x0000000000000000000000000000000000000000'
   return {
+    limited: metadata ? metadata.spendPolicy === 'limited' : undefined,
     published: metadata ? metadata.address.toLowerCase() !== zero : undefined,
     remaining: options.tokens.map((token, index) => ({ amount: remaining[index], token })),
     revoked: metadata?.isRevoked,

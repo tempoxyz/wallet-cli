@@ -1,7 +1,8 @@
 /**
  * Swaps TIP-20 stablecoins on the stablecoin DEX, or buys MACH from its minter, which takes the
  * DEX's quote and swap calls. A swap quotes first, bounds the other side by the slippage, and sends
- * the `approve` and the swap in one transaction.
+ * the `approve` and the swap in one transaction. The plan fills that transaction as the signing
+ * access key sends it, so the node refuses it before the prompt and in `--dry-run`.
  * @module
  */
 import * as Context from './Context.ts'
@@ -15,14 +16,17 @@ import * as Transfer from './Transfer.ts'
 const scale = 10_000n
 
 /**
- * Quotes a swap and returns its plan: the amounts, their bounds, and the calls.
+ * Quotes a swap and returns its plan: the amounts, their bounds, the calls, and the client of the
+ * signing access key that sends them.
  *
  * @throws {Errors.CliError} With `E_USAGE` for bad input, MACH as the input, MACH on a network
- *   without a minter, or a pair without liquidity, `E_LIMIT_EXCEEDED` for a quote outside a
- *   reviewed bound, and `E_INSUFFICIENT_FUNDS` for a balance below the input.
+ *   without a minter, a pair without liquidity, or a call outside the scopes of the access key,
+ *   `E_LIMIT_EXCEEDED` for a quote outside a reviewed bound or a spend above the limit of the
+ *   access key, and `E_INSUFFICIENT_FUNDS` for a balance below the input and its fee.
  */
 export async function plan(context: Context.Context, options: plan.Options) {
   const { network } = context
+  const signer = await Context.signer(context)
   if (
     !Number.isSafeInteger(options.slippageBps) ||
     options.slippageBps < 0 ||
@@ -50,12 +54,20 @@ export async function plan(context: Context.Context, options: plan.Options) {
   if (isMach(options.tokenOut) && (!mach || !minter))
     throw Errors.usage(`MACH has no minter on ${network.name}. Buy MACH on mainnet or testnet.`)
 
-  const [tokenIn, tokenOut, rpc, { Actions, Addresses }, { readContract }] = await Promise.all([
+  const [
+    tokenIn,
+    tokenOut,
+    rpc,
+    client,
+    { Actions, Addresses },
+    { prepareTransactionRequest, readContract },
+  ] = await Promise.all([
     Tokens.resolve(network, options.tokenIn),
     minter
       ? ({ address: mach as `0x${string}`, decimals: 6, symbol: 'MACH' } satisfies Tokens.Token)
       : Tokens.resolve(network, options.tokenOut),
     Rpc.client(network),
+    Transfer.client(context, signer),
     import('viem/tempo'),
     import('viem/actions'),
   ])
@@ -87,8 +99,15 @@ export async function plan(context: Context.Context, options: plan.Options) {
     (value: unknown) => ({ value: value as bigint }),
     (error: unknown) => ({ error }),
   )
+  const feeFromInput = feeToken.address.toLowerCase() === tokenIn.address.toLowerCase()
+  // Each read of the access key fails alone, so the state never rejects.
+  const state = Rpc.accessKey(network, {
+    account: signer.account,
+    address: signer.address,
+    tokens: feeFromInput ? [tokenIn.address] : [tokenIn.address, feeToken.address],
+  })
   const balance =
-    (await Rpc.balances(network, { account: options.account, tokens: [tokenIn] }))[0]?.amount ?? 0n
+    (await Rpc.balances(network, { account: signer.account, tokens: [tokenIn] }))[0]?.amount ?? 0n
   const insufficient = (need: bigint) =>
     Errors.from(
       'E_INSUFFICIENT_FUNDS',
@@ -139,14 +158,75 @@ export async function plan(context: Context.Context, options: plan.Options) {
     { ...swap, to: target },
   ]
 
+  // The node fills the transaction as the access key signs it, so it refuses a call outside the
+  // scopes of the access key here. The fill goes through the plain client. The SDK's client holds
+  // the authorization of an unregistered access key for the transaction of its fill, and the plan
+  // never sends that transaction.
+  const prepared = (await prepareTransactionRequest(rpc, {
+    account: client.account,
+    calls,
+    feeToken: feeToken.address,
+  } as never).catch(async (error: unknown) => {
+    throw await Transfer.normalize(error)
+  })) as {
+    gas: bigint
+    keyAuthorization?: { limits?: readonly { limit: bigint; token: string }[] | undefined }
+    maxFeePerGas: bigint
+  }
+  // Before the swap runs, the chain takes the fee from the balance and from the limit of the
+  // access key, and it refunds the unused part after. The gas limit at the maximum fee per gas
+  // bounds that fee. Gas prices are in 10^-18 USD, and fee tokens in 10^-6 USD.
+  const fee = (prepared.gas * prepared.maxFeePerGas + 10n ** 12n - 1n) / 10n ** 12n
+  if (feeFromInput && maxAmountIn + fee > balance) throw insufficient(maxAmountIn + fee)
+
+  // The node's fill does not count the fee against the limit. A swap that the fee alone takes over
+  // the limit passes the fill, reverts on chain, and still pays its fee.
+  const held = await state
+  const spends = [
+    {
+      amount: 2n * maxAmountIn + (feeFromInput ? fee : 0n),
+      hint: `The \`approve\` and the swap each count the input${feeFromInput ? ', and so does the fee' : ''}. Run \`tempo wallet keys update\` to raise the limit, or swap less.`,
+      token: tokenIn,
+    },
+    ...(feeFromInput
+      ? []
+      : [
+          {
+            amount: fee,
+            hint: 'The fee counts against the limit of its token. Run `tempo wallet keys update` to raise the limit, or pass another --fee-token.',
+            token: feeToken,
+          },
+        ]),
+  ]
+  for (const spend of spends) {
+    const left = (() => {
+      // The first transaction registers the access key with the limits that it signed.
+      if (held.published === false)
+        return prepared.keyAuthorization?.limits
+          ? (prepared.keyAuthorization.limits.find(
+              (limit) => limit.token.toLowerCase() === spend.token.address.toLowerCase(),
+            )?.limit ?? 0n)
+          : undefined
+      if (!held.limited) return undefined
+      return held.remaining.find((entry) => entry.token === spend.token.address)?.amount
+    })()
+    if (left !== undefined && spend.amount > left)
+      throw Errors.from(
+        'E_LIMIT_EXCEEDED',
+        `The swap needs up to ${Tokens.format(spend.amount)} ${label(spend.token)} of the limit of the access key, and ${Tokens.format(left)} is left. ${spend.hint}`,
+        { cta: [{ command: 'keys list', description: 'Show the limits of each access key' }] },
+      )
+  }
+
   return {
     calls,
+    client,
     feeToken: feeToken.address,
     output: {
       amountIn: Tokens.format(amountIn, tokenIn.decimals),
       amountOut: Tokens.format(amountOut, tokenOut.decimals),
       feeToken: feeToken.address,
-      from: options.account.toLowerCase(),
+      from: signer.account.toLowerCase(),
       maxAmountIn: Tokens.format(maxAmountIn, tokenIn.decimals),
       minAmountOut: Tokens.format(minAmountOut, tokenOut.decimals),
       mode: options.exactOut ? ('exact_out' as const) : ('exact_in' as const),
@@ -163,8 +243,6 @@ export async function plan(context: Context.Context, options: plan.Options) {
 
 export declare namespace plan {
   type Options = {
-    /** The Tempo Account that swaps. */
-    account: `0x${string}`
     /** The exact input, or the exact output with `exactOut`, in token units. */
     amount: string
     exactOut?: boolean | undefined
@@ -180,12 +258,13 @@ export declare namespace plan {
   }
 }
 
-/** Sends the calls of a planned swap with the signing access key, and waits for the receipt. */
+/**
+ * Sends the calls of a planned swap with the signing access key, and waits for the receipt. The
+ * send fills the transaction again, since the prompt can outlast the nonce of the plan's fill.
+ */
 export async function send(context: Context.Context, planned: Awaited<ReturnType<typeof plan>>) {
-  const signer = await Context.signer(context)
-  const client = await Transfer.client(context, signer)
   const receipt = await (
-    client as unknown as {
+    planned.client as unknown as {
       sendTransactionSync: (
         request: unknown,
       ) => Promise<{ status: string; transactionHash: `0x${string}` }>
