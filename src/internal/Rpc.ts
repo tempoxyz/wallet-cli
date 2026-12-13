@@ -55,6 +55,8 @@ export type AccessKeyState = {
   published: boolean | undefined
   /** Whether the user revoked the access key. `undefined` when the read failed. */
   revoked: boolean | undefined
+  /** The spending policy of a registered access key. */
+  spendPolicy?: 'limited' | 'unlimited' | undefined
   /** The amount left of each limited token, in base units. Absent where the read failed. */
   remaining: readonly { amount: bigint | undefined; token: `0x${string}` }[]
 }
@@ -88,6 +90,8 @@ export async function accessKey(
     published: metadata ? metadata.address.toLowerCase() !== zero : undefined,
     remaining: options.tokens.map((token, index) => ({ amount: remaining[index], token })),
     revoked: metadata?.isRevoked,
+    spendPolicy:
+      metadata && metadata.address.toLowerCase() !== zero ? metadata.spendPolicy : undefined,
   }
 }
 

@@ -86,7 +86,7 @@ export default Cli.command({
         address: entry.address,
         expiresAt: Authorization.iso(entry.expiresAt),
         kind: entry.kind === 'local' ? 'local' : 'external',
-        limits: [...entry.limits],
+        limits: [...(entry.limits ?? [])],
         name,
         network: context.network.name,
       },

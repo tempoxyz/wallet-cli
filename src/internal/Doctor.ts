@@ -279,7 +279,7 @@ async function checkIdentity(context: Context.Context): Promise<Finding[]> {
       Rpc.accessKey(context.network, {
         account: entry.account,
         address: entry.address,
-        tokens: entry.limits.map((limit) => limit.token),
+        tokens: (entry.limits ?? []).map((limit) => limit.token),
       }).catch(() => undefined),
     ),
   )
@@ -344,7 +344,7 @@ async function checkIdentity(context: Context.Context): Promise<Finding[]> {
       return
     }
     const spent = state?.published
-      ? entry.limits.filter((limit, position) => state.remaining[position]?.amount === 0n)
+      ? (entry.limits ?? []).filter((limit, position) => state.remaining[position]?.amount === 0n)
       : []
     if (spent.length) {
       findings.push({
@@ -356,7 +356,7 @@ async function checkIdentity(context: Context.Context): Promise<Finding[]> {
       return
     }
     const left = state?.published
-      ? entry.limits
+      ? (entry.limits ?? [])
           .map((limit, position) => {
             const amount = state.remaining[position]?.amount
             return amount === undefined

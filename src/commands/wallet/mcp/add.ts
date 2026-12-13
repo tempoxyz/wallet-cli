@@ -62,12 +62,14 @@ export default Cli.command({
     key: z.object({
       address: z.string(),
       expiresAt: z.string().nullable(),
-      limits: z.array(Output.limit),
+      limits: z.array(Output.limit).nullable().or(z.literal('unknown')),
       name: z.string(),
     }),
     name: z.string().describe('The name of the MCP server'),
   }),
-  render: Human.render,
+  render(data) {
+    return Human.render({ ...data, key: { ...data.key, limits: data.key.limits ?? 'unlimited' } })
+  },
   async run(c) {
     const context = Context.from(c)
     const name = context.keyName ?? 'mcp'
@@ -114,7 +116,7 @@ export default Cli.command({
         key: {
           address: entry.address,
           expiresAt: Authorization.iso(entry.expiresAt),
-          limits: [...entry.limits],
+          limits: Keys.limits(entry, { map: (limit) => limit }),
           name,
         },
         name: 'tempo-wallet',
