@@ -31,6 +31,8 @@ export type Server = {
   payee: `0x${string}`
   /** Number of credentials that the repeated charge received. */
   readonly repeated: number
+  /** Number of requests to the session endpoints that fail after payment. */
+  readonly sessionAttempts: number
   /** The URL of `path` on the server. */
   url: (path: string) => string
 }
@@ -161,6 +163,7 @@ export async function start(): Promise<Server> {
   })
 
   let repeated = 0
+  let sessionAttempts = 0
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const origin = url.origin
@@ -416,6 +419,8 @@ export async function start(): Promise<Server> {
         return Response.json({ free: true })
       case '/redirect':
         return new Response(null, { headers: { location: '/free' }, status: 302 })
+      case '/session/drop':
+      case '/session/fail':
       case '/session': {
         const result = await payment.tempo.session({
           amount: '0.01',
@@ -503,6 +508,14 @@ export async function start(): Promise<Server> {
 
   const listener = async (request: Http.IncomingMessage, response: Http.ServerResponse) => {
     try {
+      if (request.url === '/session/drop' || request.url === '/session/fail') {
+        sessionAttempts++
+        if (request.headers.authorization || request.headers['payment-authorization']) {
+          if (request.url === '/session/drop') response.destroy()
+          else response.writeHead(500).end()
+          return
+        }
+      }
       await NodeListener.sendResponse(
         response,
         await handle(ServerRequest.fromNodeListener(request, response)),
@@ -543,6 +556,9 @@ export async function start(): Promise<Server> {
     payee: payee.address,
     get repeated() {
       return repeated
+    },
+    get sessionAttempts() {
+      return sessionAttempts
     },
     url: (path) => `${origin}${path}`,
   }

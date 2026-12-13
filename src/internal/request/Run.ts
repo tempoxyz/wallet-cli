@@ -43,6 +43,13 @@ export async function execute(options: execute.Options) {
     replay = undefined
     const response = await (async () => {
       if (held) return held
+      // The session manager can probe again to replace a failed channel. The service may
+      // still settle the first voucher. Only signed channel operations can follow the replay.
+      if (selected?.intent === 'session' && !paid(init))
+        throw Errors.from(
+          'E_PAYMENT_OUTCOME_UNKNOWN',
+          'The session payment may have completed. Check with the service before you try again.',
+        )
       // A paid request carries a credential, which stays on the origin that asked for it.
       if (typeof input === 'string' || input instanceof URL)
         return (
