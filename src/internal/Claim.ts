@@ -7,8 +7,10 @@
  * signature to `POST /v1/account/claim`. The next poll returns the session.
  * @module
  */
+import * as Authorization from './Authorization.ts'
 import * as Errors from './Errors.ts'
 import type * as Network from './Network.ts'
+import * as Tokens from './Tokens.ts'
 import type * as Wallet from './Wallet.ts'
 
 /** A pending claim, as the token endpoint returns it. */
@@ -59,11 +61,12 @@ export function handler(options: handler.Options) {
       const url = new URL(input instanceof Request ? input.url : input)
       const body = init?.body instanceof URLSearchParams ? init.body : undefined
       if (url.pathname === '/device/code' && body) {
-        const accessKey = read(body.get('key_authorization'))
-        if (!accessKey || accessKey.address.toLowerCase() !== wallet.key.address.toLowerCase())
+        const requested = read(body.get('key_authorization'))
+        if (!requested || requested.address.toLowerCase() !== wallet.key.address.toLowerCase())
           return refuse(
             Errors.from('E_RUNTIME', 'The login requested another access key than the wallet key.'),
           )
+        const accessKey = await complete(requested, { network })
         state.accessKey = accessKey
         const next = new URLSearchParams(body)
         // The claim carries the access key, and its transaction authorizes it, so the grant sends
@@ -139,7 +142,7 @@ export declare namespace handler {
 
 /** Returns the `claim` of the device grant: the wallet's account, chain, config, and access key. */
 export function claim(options: {
-  accessKey: AccessKey
+  accessKey: Awaited<ReturnType<typeof complete>>
   network: Network.Network
   wallet: Wallet.Wallet
 }) {
@@ -147,9 +150,9 @@ export function claim(options: {
   return {
     access_key: {
       address: accessKey.address,
-      ...(accessKey.expiry !== undefined ? { expiry: accessKey.expiry } : {}),
-      ...(accessKey.limits ? { limits: accessKey.limits } : {}),
-      ...(accessKey.scopes ? { scopes: accessKey.scopes } : {}),
+      expiry: accessKey.expiry,
+      limits: accessKey.limits,
+      scopes: accessKey.scopes,
     },
     account: wallet.address,
     chain: network.chainId,
@@ -265,6 +268,38 @@ export async function verify(
   if (pending.digest && !same(pending.digest, digest))
     throw fail('its digest does not match the transaction')
   return digest
+}
+
+/**
+ * Returns `accessKey` with the expiry, limits, and scopes that Tempo ID requires of a claim's access
+ * key, which refuses a claim without them with `invalid_claim`. Each that the access key lacks
+ * defaults as the SDK's default access key does: 5 OUSD, for a day. The scopes default to the
+ * transfers of the limited tokens and the MPP payments, as a login without `--scope` asks for.
+ */
+async function complete(accessKey: AccessKey, options: { network: Network.Network }) {
+  const { network } = options
+  const { numberToHex } = await import('viem')
+  const limits = accessKey.limits?.length
+    ? accessKey.limits
+    : [
+        {
+          limit: numberToHex(Tokens.parse('5')),
+          token: (await Tokens.resolve(network, 'OUSD')).address,
+        },
+      ]
+  const scopes = accessKey.scopes?.length
+    ? accessKey.scopes
+    : await Authorization.calls(network, {
+        env: {},
+        scopes: [],
+        tokens: limits.map((limit) => limit.token),
+      })
+  return {
+    ...accessKey,
+    expiry: accessKey.expiry ?? Math.floor(Date.now() / 1000) + 86_400, // 1 day
+    limits,
+    scopes,
+  }
 }
 
 /** Returns the access key of the SDK's `key_authorization` parameter, or `undefined`. */
