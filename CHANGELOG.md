@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 (2026-12-13)
+
+### Patch Changes
+
+- `tempo request` keeps spending limits in suggested funding commands. `tempo wallet transfer --mach` uses the selected charge throughout payment.
+
 ## 1.0.2 (2026-12-13)
 
 ### Patch Changes
