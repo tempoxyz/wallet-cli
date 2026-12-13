@@ -456,19 +456,23 @@ export async function execute(options: execute.Options) {
     const config = Config.read({ env })
     const mode =
       flags.funding ?? Config.parse('funding', Config.effective('funding', { config, env }).value)
-    if (held < offer.amount && mode !== 'auto')
+    if (held < offer.amount && mode !== 'auto') {
+      const Bridge = await import('../Bridge.ts')
+      const limit = Bridge.limit({ flag: flags.maxFundingSpend, maxSpend: cap.value })
+      const slippage = Bridge.slippage(flags.maxSlippageBps)
       throw Errors.from(
         'E_INSUFFICIENT_FUNDS',
         `The ${found.source === 'wallet' ? 'remote payer' : 'private key'} ${found.address} holds ${usdc(held)} USDC on ${destination.name}, less than the ${usdc(offer.amount)} USDC of the payment. Send USDC on ${destination.name} to ${found.address}, then try again, or run the command again with --funding auto.`,
         {
           cta: [
             {
-              command: `tempo request --funding auto ${Process.quote(url)}`,
+              command: `tempo request --funding auto --max-spend ${cap.value} --max-funding-spend ${usdc(limit)} --max-slippage-bps ${slippage} --payment-network ${Process.quote(destination.name)} ${Process.quote(url)}`,
               description: 'Bridge the USDC from Tempo',
             },
           ],
         },
       )
+    }
     // The request that the payment pays for. Its fingerprint keys the attempt of its bridge.
     const request = {
       body: typeof init.body === 'string' ? init.body : JSON.stringify(flags.form ?? null),

@@ -385,6 +385,29 @@ describe('request', () => {
     expect(failure(run).cta.commands[0].command).toContain('tempo request --funding auto')
   })
 
+  test('keeps the payment and bridge limits in the funding command', async () => {
+    const url = server.url('/evm')
+    const run = await Cli.run(
+      [
+        'request',
+        '--private-key',
+        generatePrivateKey(),
+        '--max-spend',
+        '0.01',
+        '--max-funding-spend',
+        '0.03',
+        '--max-slippage-bps',
+        '0',
+        url,
+      ],
+      { home: Env.home() },
+    )
+
+    expect(failure(run).cta.commands[0].command).toBe(
+      `tempo request --funding auto --max-spend 0.01 --max-funding-spend 0.03 --max-slippage-bps 0 --payment-network base ${url}`,
+    )
+  })
+
   test('fails with E_PAYMENT_OUTCOME_UNKNOWN when a paid EVM request gets no response', async () => {
     const privateKey = generatePrivateKey()
     await Evm.mint({ amount: 1_000_000n, to: privateKeyToAccount(privateKey).address })
@@ -725,6 +748,18 @@ describe('request guards', () => {
     })
 
     expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
+  })
+
+  test('sends only one credential when the merchant returns another charge', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(
+      ['request', '--private-key', privateKey, '--max-spend', '0.01', server.url('/charge/repeat')],
+      { home: Env.home() },
+    )
+
+    expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
+    expect(server.repeated).toBe(1)
   })
 
   test('strips terminal escape sequences from a refusal that quotes the server', async () => {

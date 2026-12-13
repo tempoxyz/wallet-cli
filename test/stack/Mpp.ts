@@ -29,6 +29,8 @@ export type Server = {
   other: (path: string) => string
   /** The payee, which receives each payment. */
   payee: `0x${string}`
+  /** Number of credentials that the repeated charge received. */
+  readonly repeated: number
   /** The URL of `path` on the server. */
   url: (path: string) => string
 }
@@ -158,6 +160,7 @@ export async function start(): Promise<Server> {
     secretKey: crypto.randomUUID(),
   })
 
+  let repeated = 0
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const origin = url.origin
@@ -233,6 +236,15 @@ export async function start(): Promise<Server> {
         return result.status === 402
           ? result.challenge
           : new Response('Unexpected', { status: 500 })
+      }
+      // A fresh charge after each credential, even after the first payment.
+      case '/charge/repeat': {
+        if (request.headers.has('authorization')) repeated++
+        const result = await payment.tempo.charge({
+          amount: '0.01',
+          description: crypto.randomUUID(),
+        })(new Request(request.url))
+        return result.status === 402 ? result.challenge : new Response(null, { status: 500 })
       }
       // A free charge, which the payer answers with a signed proof.
       case '/zero': {
@@ -529,6 +541,9 @@ export async function start(): Promise<Server> {
     origin,
     other: (path) => `${origins.other}${path}`,
     payee: payee.address,
+    get repeated() {
+      return repeated
+    },
     url: (path) => `${origin}${path}`,
   }
 }

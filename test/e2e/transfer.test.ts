@@ -187,6 +187,18 @@ describe('transfer', () => {
     }
   })
 
+  test('--mach keeps only the selected charge in the payment command', async () => {
+    const first = await challenge('1500000')
+    const other = await challenge('2000000')
+    const run = await Cli.run(
+      ['wallet', 'transfer', '--mach', '-n', 'testnet', '--mpp-challenge', `${first}, ${other}`],
+      { env: { ...testnet, TEMPO_MAX_SPEND: '' }, home: Env.home() },
+    )
+
+    expect(run.json.cta.commands[0].command).toContain(first)
+    expect(run.json.cta.commands[0].command).not.toContain(other)
+  })
+
   test('--mach refuses a charge above the spending cap, without a cap, and without --yes', async () => {
     const home = Env.home()
     const header = await challenge('1500000')
