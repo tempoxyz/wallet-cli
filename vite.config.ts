@@ -20,14 +20,7 @@ export default defineConfig({
     },
   },
   fmt: {
-    ignorePatterns: [
-      '.agents/friction-log/**',
-      '.amp/**',
-      '.github/**',
-      '.proof/**',
-      'CHANGELOG.md',
-      'dist/**',
-    ],
+    ignorePatterns: ['.amp/**', '.github/**', '.proof/**', 'CHANGELOG.md', 'dist/**'],
     printWidth: 100,
     semi: false,
     singleQuote: true,

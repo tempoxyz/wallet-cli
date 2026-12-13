@@ -177,9 +177,3 @@ A proof shows that a feature works, so a reader does not need to run it.
 | `pnpm proof`       | Runs the suite and writes the proof                              |
 | `pnpm uphill`      | Scores the project against `.agents/uphill/uphill.baseline.yaml` |
 | `pnpm binary`      | Builds the standalone binaries                                   |
-
-## Friction Logging
-
-- Log papercuts and friction (tooling, docs, APIs, tests, conventions) as you hit them with `pnpx frog log`.
-- Do not add global, system, or internal friction.
-- Run `pnpx frog list` first to see what is already known.
