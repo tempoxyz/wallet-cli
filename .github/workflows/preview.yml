@@ -1,13 +1,11 @@
 name: Preview
 
-# Every commit on main updates the `preview` prerelease with its binaries, so the download URLs
-# stay the same: https://github.com/tempoxyz/wallet-cli/releases/download/preview/<binary>.
-# Pull requests build no preview.
+# Publish a separate prerelease for each main commit. Published assets are immutable.
 on:
   push:
     branches: [main]
 
-# Each run updates the release, so runs queue and the newest commit publishes last.
+# Serialize publication so an older build cannot finish after a newer preview.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -90,10 +88,7 @@ jobs:
           path: artifacts
           pattern: preview-*
 
-      # The prerelease never becomes the latest release, so the `tempo` launcher keeps installing
-      # the tagged releases. It changes in place, and the new binaries upload under a staging name
-      # first, so a failed upload leaves the earlier preview whole.
-      - name: Update the preview release
+      - name: Publish the preview release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -104,52 +99,31 @@ jobs:
             echo "main is at ${HEAD} now, so ${GITHUB_SHA} publishes nothing."
             exit 0
           fi
+          TAG="preview-${GITHUB_SHA}"
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "$TAG is already published."
+            exit 0
+          fi
           SHORT="${GITHUB_SHA::7}"
           cat > notes.md <<EOF
-          A preview of \`main\` at ${GITHUB_SHA}. It is not a release, and the next commit on main replaces it.
+          A preview of \`main\` at ${GITHUB_SHA}.
 
           Download the binary of your platform, and run it in place of \`tempo wallet\` or \`tempo request\`:
 
           \`\`\`sh
-          curl -fL -o tempo-wallet https://github.com/${GITHUB_REPOSITORY}/releases/download/preview/tempo-wallet-darwin-arm64
+          curl -fL -o tempo-wallet https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/tempo-wallet-darwin-arm64
           chmod +x tempo-wallet
           ./tempo-wallet --help
           \`\`\`
 
           Set \`TEMPO_HOME\` to another folder, such as \`~/.tempo-preview\`, to keep the preview's session and access keys apart.
           EOF
-          # The tag stays where the first preview created it: GITHUB_TOKEN cannot move a ref across
-          # a change to a workflow file. The title and the notes name the commit instead.
-          if gh release view preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            API="repos/${GITHUB_REPOSITORY}/releases"
-            ID=$(gh api "${API}/tags/preview" --jq .id)
-            assets() { gh api "${API}/${ID}/assets" --paginate --jq '.[] | [.id, .name] | @tsv'; }
-            # A failed run can leave staged assets behind.
-            assets | awk -F '\t' '$2 ~ /\.next$/ { print $1 }' | while read -r ASSET; do
-              gh api -X DELETE "${API}/assets/${ASSET}"
-            done
-            mkdir staged
-            for FILE in artifacts/*; do cp "$FILE" "staged/$(basename "$FILE").next"; done
-            gh release upload preview staged/* --repo "$GITHUB_REPOSITORY"
-            # Each swap takes two calls, so the URLs serve two commits for seconds, not for the upload.
-            assets > assets.tsv
-            for FILE in artifacts/*; do
-              NAME=$(basename "$FILE")
-              OLD=$(awk -F '\t' -v name="$NAME" '$2 == name { print $1 }' assets.tsv)
-              NEW=$(awk -F '\t' -v name="$NAME.next" '$2 == name { print $1 }' assets.tsv)
-              if [ -n "$OLD" ]; then gh api -X DELETE "${API}/assets/${OLD}"; fi
-              gh api -X PATCH "${API}/assets/${NEW}" -f name="$NAME" >/dev/null
-            done
-            gh release edit preview --repo "$GITHUB_REPOSITORY" \
-              --title "Preview (${SHORT})" --notes-file notes.md --prerelease --latest=false
-          else
-            gh release create preview artifacts/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --prerelease \
-              --latest=false \
-              --title "Preview (${SHORT})" \
-              --notes-file notes.md
-          fi
+          gh release create "$TAG" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --latest=false \
+            --title "Preview (${SHORT})" \
+            --notes-file notes.md
 
 permissions: {}
