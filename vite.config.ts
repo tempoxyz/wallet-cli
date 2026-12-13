@@ -20,13 +20,7 @@ export default defineConfig({
     },
   },
   fmt: {
-    ignorePatterns: [
-      '.amp/**',
-      '.github/**',
-      '.proof/**',
-      'CHANGELOG.md',
-      'dist/**',
-    ],
+    ignorePatterns: ['.amp/**', '.github/**', '.proof/**', 'CHANGELOG.md', 'dist/**'],
     printWidth: 100,
     semi: false,
     singleQuote: true,
