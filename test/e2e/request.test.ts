@@ -7,6 +7,8 @@
 import * as Fs from 'node:fs'
 import * as Path from 'node:path'
 
+import { Accounts, Store } from 'accounts/lite'
+import { local } from 'accounts/plugins'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 
 import * as Chain from '../stack/Chain.ts'
@@ -385,6 +387,29 @@ describe('request', () => {
     expect(failure(run).cta.commands[0].command).toContain('tempo request --funding auto')
   })
 
+  test('keeps the payment and bridge limits in the funding command', async () => {
+    const url = server.url('/evm')
+    const run = await Cli.run(
+      [
+        'request',
+        '--private-key',
+        generatePrivateKey(),
+        '--max-spend',
+        '0.01',
+        '--max-funding-spend',
+        '0.03',
+        '--max-slippage-bps',
+        '0',
+        url,
+      ],
+      { home: Env.home() },
+    )
+
+    expect(failure(run).cta.commands[0].command).toBe(
+      `tempo request --funding auto --max-spend 0.01 --max-funding-spend 0.03 --max-slippage-bps 0 --payment-network base ${url}`,
+    )
+  })
+
   test('fails with E_PAYMENT_OUTCOME_UNKNOWN when a paid EVM request gets no response', async () => {
     const privateKey = generatePrivateKey()
     await Evm.mint({ amount: 1_000_000n, to: privateKeyToAccount(privateKey).address })
@@ -501,6 +526,36 @@ describe('request', () => {
       status: 200,
     })
     expect(JSON.stringify(Fs.readdirSync(home))).not.toContain('id')
+  })
+
+  test.each(['fail', 'drop'])('does not reopen a paid session after /session/%s', async (path) => {
+    const home = Env.home()
+    const privateKey = generatePrivateKey()
+    const accounts = Accounts.create({
+      chain: Chain.chain.id,
+      clientId: 'tempo-cli',
+      plugins: [local()],
+      store: Store.file(Path.join(home, 'id', 'store.local.json')),
+      url: Env.cli(home).TEMPO_ID_URL!,
+    })
+    await accounts.local.import({
+      accessKey: { expiry: '1h', limits: [{ limit: '1', token: Chain.tokens.pathUsd }] },
+      privateKey,
+    })
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    // Register the access key before opening the channel.
+    const charge = await Cli.run(['request', server.url('/charge')], { home })
+    expect(charge.exitCode, charge.stderr).toBe(0)
+    const args = ['request', '--max-spend', '0.02']
+    const first = await Cli.run([...args, server.url('/session')], { home })
+    expect(first.exitCode, first.stderr).toBe(0)
+
+    const before = server.sessionAttempts
+    const run = await Cli.run([...args, server.url(`/session/${path}`)], { home })
+    expect(server.sessionAttempts - before).toBe(2)
+    expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
+    const sessions = await Cli.run(['wallet', 'sessions', 'list'], { home })
+    expect(sessions.json.sessions).toMatchObject([{ spent: '0.02' }])
   })
 
   test('--private-key closes its session after the request, since no later run holds its access key', async () => {
@@ -725,6 +780,18 @@ describe('request guards', () => {
     })
 
     expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
+  })
+
+  test('sends only one credential when the merchant returns another charge', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(
+      ['request', '--private-key', privateKey, '--max-spend', '0.01', server.url('/charge/repeat')],
+      { home: Env.home() },
+    )
+
+    expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
+    expect(server.repeated).toBe(1)
   })
 
   test('strips terminal escape sequences from a refusal that quotes the server', async () => {

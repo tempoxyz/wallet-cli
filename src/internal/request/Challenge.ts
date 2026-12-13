@@ -8,6 +8,7 @@ import * as Fs from 'node:fs/promises'
 import * as Config from '../Config.ts'
 import * as Context from '../Context.ts'
 import * as Errors from '../Errors.ts'
+import * as Globals from '../Globals.ts'
 import * as Network from '../Network.ts'
 import * as Process from '../Process.ts'
 import * as Tokens from '../Tokens.ts'
@@ -40,14 +41,14 @@ export async function pay(
       .split(/\r?\n/)
       .find((line) => /^www-authenticate:/i.test(line))
       ?.replace(/^www-authenticate:\s*/i, '') ?? input.trim()
-  const challenge = () =>
+  const challenge = (header: string) =>
     new Response(null, { headers: { 'www-authenticate': header }, status: 402 })
 
   // The payer's request receives the challenge, and its paid retry hands over the credential.
   let credential: string | undefined
   const fetch: typeof globalThis.fetch = async (_input, init) => {
     const authorization = new Headers(init?.headers).get('authorization')
-    if (!authorization) return challenge()
+    if (!authorization) return challenge(selected)
     credential = authorization
     return new Response(null, { status: 204 })
   }
@@ -56,13 +57,15 @@ export async function pay(
 
   const mach = await Tokens.machAddress(network.chainId)
   if (!mach) throw Errors.usage(`MACH has no deployment on ${network.name}.`)
-  const offer = Offers.select(await Offers.parse(challenge()), {
+  const offer = Offers.select(await Offers.parse(challenge(header)), {
     allowed: [mach],
     chainId: network.chainId,
     intent: 'charge',
     network: network.name,
     token: mach,
   })
+  const { Challenge } = await import('mppx')
+  const selected = Challenge.serialize(offer)
   const amount = Offers.amount(offer)
   if (amount === 0n) throw Errors.from('E_PAYMENT', 'MACH pays no zero-amount proof challenge.')
   const cap = Flags.maxSpend({
@@ -105,7 +108,7 @@ export async function pay(
   }
   const retry = Network.command(
     network,
-    `tempo wallet transfer --mach --max-spend ${output.amount} --mpp-challenge ${Process.quote(header)}`,
+    `tempo wallet transfer --mach --max-spend ${output.amount} --mpp-challenge ${Process.quote(selected)}`,
   )
 
   if (options.dryRun) return { ...output, dryRun: true, hash: null, wallet: null }
@@ -120,6 +123,11 @@ export async function pay(
       `The charge costs ${output.amount} MACH, more than the spending cap of ${cap.value}. To allow it, pass --max-spend ${output.amount}.`,
       { cta: [{ command: retry, description: `Allow a payment of ${output.amount} MACH` }] },
     )
+  if (env[Globals.pinnedVariable] && env.TEMPO_PRIVATE_KEY)
+    throw Errors.usage(
+      'This MCP server signs only with its pinned access key. Unset TEMPO_PRIVATE_KEY and restart the server.',
+    )
+
   await Process.confirm(
     `Pay ${output.amount} MACH to ${recipients.join(', ')} on ${network.name}?`,
     {
@@ -131,7 +139,7 @@ export async function pay(
     ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
     : undefined
   const payer = await Pay.payer(context, {
-    limit: { amount: cap.value, token: Offers.token(offer) },
+    limit: { amount: output.amount, token: Offers.token(offer) },
     mpp: { fetch },
     privateKey,
   })
@@ -139,7 +147,7 @@ export async function pay(
     await Pay.charge(payer, {
       clientId: options.clientId,
       init: {},
-      maxSpend: cap.value,
+      maxSpend: output.amount,
       mode: 'push',
       offer,
       // The challenge names no URL. Nothing reaches this host, since the payer's fetch answers.

@@ -6,6 +6,7 @@
  * @module
  */
 import { Challenge } from 'mppx'
+import { generatePrivateKey } from 'viem/accounts'
 
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
@@ -185,6 +186,62 @@ describe('transfer', () => {
           'The MACH charge names a recipient that is no address, so the CLI does not pay it. Check the challenge with its provider.',
       })
     }
+  })
+
+  test('a pinned MCP server refuses an inherited private key for MACH', async () => {
+    const server = Cli.start(['wallet', '--key', 'agent', '--network', 'testnet', '--mcp'], {
+      env: { ...testnet, TEMPO_PRIVATE_KEY: generatePrivateKey() },
+      home: Env.home(),
+      human: true,
+    })
+    const send = (message: object) => server.input(`${JSON.stringify(message)}\n`)
+    send({
+      id: 1,
+      jsonrpc: '2.0',
+      method: 'initialize',
+      params: {
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1' },
+        protocolVersion: '2024-11-05',
+      },
+    })
+    await server.waitFor(/"id":1/)
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    send({
+      id: 2,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        arguments: {
+          arguments: {
+            mach: true,
+            maxSpend: '2',
+            mppChallenge: await challenge('1500000'),
+            yes: true,
+          },
+          name: 'transfer',
+        },
+        name: 'call_write_tool',
+      },
+    })
+
+    const reply = await server.waitFor(/[^\n]*"id":2[^\n]*/)
+    server.kill()
+    await server.done
+    expect(reply[0]).toContain('E_USAGE')
+    expect(reply[0]).toContain('Unset TEMPO_PRIVATE_KEY')
+  })
+
+  test('--mach keeps only the selected charge in the payment command', async () => {
+    const first = await challenge('1500000')
+    const other = await challenge('2000000')
+    const run = await Cli.run(
+      ['wallet', 'transfer', '--mach', '-n', 'testnet', '--mpp-challenge', `${first}, ${other}`],
+      { env: { ...testnet, TEMPO_MAX_SPEND: '' }, home: Env.home() },
+    )
+
+    expect(run.json.cta.commands[0].command).toContain(first)
+    expect(run.json.cta.commands[0].command).not.toContain(other)
   })
 
   test('--mach refuses a charge above the spending cap, without a cap, and without --yes', async () => {

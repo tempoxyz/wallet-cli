@@ -117,13 +117,18 @@ export async function charge(
     url: string
   },
 ) {
+  let selected = false
   const mpp = payer.accounts.mpp({
     ...(options.clientId ? { clientId: options.clientId } : {}),
     ...(options.mode ? { mode: options.mode } : {}),
     maxAmount: options.maxSpend,
-    // The CLI selected the offer, so the payer pays only that one.
-    orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) =>
-      candidates.filter(({ challenge }) => Offers.same(challenge, options.offer)),
+    // A merchant can settle the first credential even if it replies with another 402.
+    orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) => {
+      if (selected) return []
+      selected = true
+      const match = candidates.find(({ challenge }) => Offers.same(challenge, options.offer))
+      return match ? [match] : []
+    },
     ...(payer.fixed ? { session: payer.fixed } : {}),
   } as never)
   return mpp.fetch(options.url, options.init).catch((error: unknown) => {

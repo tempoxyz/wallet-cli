@@ -76,6 +76,12 @@ export async function only(response: Response, offer: Offer): Promise<Response> 
  * must match too. The split payments send funds to more recipients, so they must match too.
  */
 export function same(challenge: Offer, offer: Offer) {
+  // Sessions can issue new challenges. A charge authorizes only the selected ID and amount.
+  if (
+    offer.intent === 'charge' &&
+    (challenge.id !== offer.id || challenge.request.amount !== offer.request.amount)
+  )
+    return false
   return (
     challenge.intent === offer.intent &&
     chainId(challenge) === chainId(offer) &&
