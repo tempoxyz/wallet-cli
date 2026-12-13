@@ -8,6 +8,7 @@ import * as Fs from 'node:fs/promises'
 import * as Config from '../Config.ts'
 import * as Context from '../Context.ts'
 import * as Errors from '../Errors.ts'
+import * as Globals from '../Globals.ts'
 import * as Network from '../Network.ts'
 import * as Process from '../Process.ts'
 import * as Tokens from '../Tokens.ts'
@@ -122,6 +123,11 @@ export async function pay(
       `The charge costs ${output.amount} MACH, more than the spending cap of ${cap.value}. To allow it, pass --max-spend ${output.amount}.`,
       { cta: [{ command: retry, description: `Allow a payment of ${output.amount} MACH` }] },
     )
+  if (env[Globals.pinnedVariable] && env.TEMPO_PRIVATE_KEY)
+    throw Errors.usage(
+      'This MCP server signs only with its pinned access key. Unset TEMPO_PRIVATE_KEY and restart the server.',
+    )
+
   await Process.confirm(
     `Pay ${output.amount} MACH to ${recipients.join(', ')} on ${network.name}?`,
     {
