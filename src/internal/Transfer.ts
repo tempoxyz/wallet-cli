@@ -43,11 +43,14 @@ export function memo(value: string): `0x${string}` {
  *
  * @throws {Errors.CliError} With `E_USAGE`, for a value that is no address, or the zero address.
  */
-export function recipient(value: string) {
+export async function recipient(value: string) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(value))
     throw Errors.usage(`"${value}" is no address. Pass a full 0x address.`)
   if (/^0x0{40}$/.test(value))
     throw Errors.usage('The recipient is the zero address. Pass another address.')
+  const { isAddress } = await import('viem')
+  if (!isAddress(value, { strict: true }))
+    throw Errors.usage('The recipient checksum is incorrect. Check the address with the recipient.')
   return value.toLowerCase() as `0x${string}`
 }
 
@@ -355,11 +358,15 @@ export async function send(context: Context.Context, options: send.Options): Pro
     if (record) await save(record.path, { ...record.entry, hash, result, status: 'success' })
     return result
   } catch (error) {
-    const hash = sentHash(error)
+    const hash = sentHash(context.submission?.error) ?? sentHash(error)
     const normalized = await normalize(error)
-    const refused = !hash && normalized.code !== 'E_NETWORK' && normalized.code !== 'E_RUNTIME'
+    // A receipt poll can fail with the same message as a refusal after the node accepted the send.
+    // No error text proves that the idempotency key is safe to release.
     if (record && hash) await save(record.path, { ...record.entry, hash })
-    else if (record && refused) await Fs.rm(record.path, { force: true })
+    else if (record && context.submission?.sent === false) {
+      await Fs.rm(record.path, { force: true })
+      throw normalized
+    }
     if (hash)
       throw Errors.from(
         'E_PAYMENT_OUTCOME_UNKNOWN',
@@ -373,7 +380,7 @@ export async function send(context: Context.Context, options: send.Options): Pro
           ],
         },
       )
-    if (record && !refused)
+    if (record)
       throw Errors.from(
         'E_PAYMENT_OUTCOME_UNKNOWN',
         `The transfer may have been sent: ${normalized.message} Check the balance before you retry with a new idempotency key.`,

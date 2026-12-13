@@ -49,13 +49,33 @@ export async function create(options: create.Options) {
     rpcUrls: { default: { http: [network.rpcUrl] } },
   })
 
+  const transport = http(network.rpcUrl)
+  const { submission } = options
+  // Viem can turn an accepted send into a receipt poll. Observe the RPC before it does.
+  const tracked: import('viem').Transport = (parameters) => {
+    const rpc = transport(parameters)
+    return {
+      ...rpc,
+      async request(request, options) {
+        if (request.method !== 'eth_sendRawTransactionSync') return rpc.request(request, options)
+        if (submission) submission.sent = true
+        try {
+          return await rpc.request(request, options)
+        } catch (error) {
+          if (submission) submission.error = error
+          throw error
+        }
+      },
+    }
+  }
+
   return Accounts.create({
     chain: network.chainId,
     clientId: options.env?.TEMPO_CLIENT_ID ?? process.env.TEMPO_CLIENT_ID ?? clientId,
     plugins: [
       device({ onCode: (code) => options.onCode?.(code) }),
       local(),
-      viem({ chain, transport: http(network.rpcUrl) }),
+      viem({ chain, transport: submission ? tracked : transport }),
       mpp({ clientId: 'tempo-cli', ...options.mpp }),
     ],
     store: options.store ?? Store.file(storePath(network, options.env)),
@@ -75,6 +95,8 @@ export declare namespace create {
     onCode?: ((code: Code) => void | Promise<void>) | undefined
     /** The store. Defaults to the network's file. */
     store?: import('accounts/lite').Store.Store | undefined
+    /** The synchronous submission of one idempotent send, before polling. */
+    submission?: { error?: unknown; sent: boolean } | undefined
   }
 
   /** A device code that the user approves on Tempo ID's device page. */

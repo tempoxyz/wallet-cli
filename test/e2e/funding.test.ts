@@ -8,6 +8,9 @@ import * as Crypto from 'node:crypto'
 import * as Fs from 'node:fs'
 import * as Path from 'node:path'
 
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+
+import * as Chain from '../stack/Chain.ts'
 import * as Evm from '../stack/Evm.ts'
 import * as Mpp from '../stack/Mpp.ts'
 import * as Cli from './Cli.ts'
@@ -19,12 +22,6 @@ let server: Mpp.Server
 
 beforeAll(async () => {
   server = await Mpp.start()
-  // The bridges take AlphaUSD, and the fees go in pathUSD, so the access key limits both.
-  await Users.login({
-    args: ['--limit', '100:pathUSD', '--limit', '100:AlphaUSD', '--scope', 'bridge'],
-    home,
-    name: 'laptop',
-  })
 })
 
 afterAll(async () => {
@@ -44,6 +41,14 @@ function failure(run: Cli.Run) {
 }
 
 describe('request --funding auto', () => {
+  beforeAll(async () => {
+    // The bridges take AlphaUSD, and the fees go in pathUSD, so the access key limits both.
+    await Users.login({
+      args: ['--limit', '100:pathUSD', '--limit', '100:AlphaUSD', '--scope', 'bridge'],
+      home,
+      name: 'laptop',
+    })
+  })
   test('bridges the USDC to the remote payer through Relay, then pays the EVM offer', async () => {
     const run = await Cli.run(['request', '--funding', 'auto', server.url('/evm')], {
       env: { TEMPO_DEV_CHAINS: withoutStargate() },
@@ -241,6 +246,132 @@ describe('funding', () => {
     })
   })
 
+  test('an expiring challenge starts no bridge with multiple source tokens', async () => {
+    const home = Env.home()
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    await Chain.fund(payer)
+    const chains = JSON.parse(withoutStargate())
+    chains.tempo['1337'].crossChainSources.push(Chain.tokens.betaUsd)
+    const run = await Cli.run(
+      ['request', '--funding', 'auto', '--private-key', privateKey, server.url('/evm/expiring')],
+      {
+        env: { TEMPO_DEV_CHAINS: JSON.stringify(chains) },
+        home,
+      },
+    )
+    expect(failure(run).code).toBe('E_PAYMENT')
+    expect(failure(run).message).toMatch(/expir/i)
+    expect(await Evm.balance(payer)).toBe(0n)
+    const list = await Cli.run(['wallet', 'funding', 'list'], { home })
+    expect(
+      list.json.operations.every((entry: { status: string }) => entry.status === 'not_started'),
+    ).toBe(true)
+  })
+
+  test('keeps a funded attempt when signing fails before dispatch', async () => {
+    const home = Env.home()
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    const url = server.url('/x402/unbound')
+    await Evm.mint({ amount: 1_000_000n, to: payer })
+    const id = crypto.randomUUID()
+    const directory = Path.join(home, 'id', 'funding', 'attempts')
+    Fs.mkdirSync(directory, { recursive: true })
+    const file = Path.join(
+      directory,
+      Crypto.createHash('sha256').update(id).digest('hex') + '.json',
+    )
+    Fs.writeFileSync(
+      file,
+      JSON.stringify({
+        attemptId: id,
+        createdAt: Math.floor(Date.now() / 1000),
+        destination: { chainId: Evm.chainId, name: 'base' },
+        fingerprint: Crypto.createHash('sha256')
+          .update(JSON.stringify(['GET', url, '[]']))
+          .digest('hex'),
+        payer,
+        requirement: { amount: '10000', asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
+        source: payer,
+        tempoChainId: Chain.chain.id,
+        url,
+      }),
+    )
+    const run = await Cli.run(['request', '--private-key', privateKey, url], { home })
+    expect(failure(run).message).toContain('could not sign')
+    expect(Fs.existsSync(file)).toBe(true)
+  })
+
+  test('does not credit a previous Relay transfer to a different operation', async () => {
+    const home = Env.home()
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    await Chain.fund(payer)
+    const url = server.url('/evm')
+    const env = { TEMPO_DEV_CHAINS: withoutStargate() }
+    const paid = await Cli.run(['request', '--funding', 'auto', '--private-key', privateKey, url], {
+      home,
+      env,
+    })
+    expect(paid.exitCode, paid.stderr).toBe(0)
+
+    // An interrupted operation names the same Relay fill as the payment that already spent it.
+    const dir = Path.join(home, 'id', 'funding')
+    const operations = Path.join(dir, 'operations')
+    const file = Fs.readdirSync(operations).find((name) => name.endsWith('.json'))!
+    const saved = JSON.parse(Fs.readFileSync(Path.join(operations, file), 'utf8'))
+    const original = await Cli.run(['wallet', 'funding', 'recover', saved.operation.id], {
+      home,
+      env,
+    })
+    expect(original.json.status).toBe('completed')
+    const id = crypto.randomUUID()
+    const hash = Crypto.createHash('sha256').update(id).digest('hex')
+    saved.operation.id = id
+    saved.operation.request.operationId = id
+    Fs.writeFileSync(Path.join(operations, hash + '.json'), JSON.stringify(saved))
+    const attempt = Path.join(dir, 'attempts', hash + '.json')
+    Fs.writeFileSync(
+      attempt,
+      JSON.stringify({
+        attemptId: id,
+        createdAt: Math.floor(Date.now() / 1000),
+        destination: { chainId: Evm.chainId, name: 'base' },
+        fingerprint: 'different',
+        payer,
+        requirement: { amount: '10000', asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
+        source: payer,
+        tempoChainId: Chain.chain.id,
+        url,
+      }),
+    )
+    const recovery = await Cli.run(['wallet', 'funding', 'recover', id], { home, env })
+    expect(recovery.json).toMatchObject({ id, status: 'action_required' })
+    expect(Fs.existsSync(attempt)).toBe(true)
+
+    // Relay reports no deposit for this order. Its elapsed deadline alone proves no refund.
+    const quote = await fetch(new URL('/quote/v2', Env.stack()!.TEMPO_RELAY_URL!), {
+      body: JSON.stringify({
+        amount: '10000',
+        destinationChainId: Evm.chainId,
+        destinationCurrency: Evm.usdc.address,
+        originChainId: Chain.chain.id,
+        originCurrency: Chain.tokens.alphaUsd,
+        recipient: payer,
+        user: payer,
+      }),
+      method: 'POST',
+    }).then((response) => response.json())
+    saved.operation.quote.reference = quote.steps[0].requestId
+    saved.operation.quote.data.protocol.v2.orderData.output.deadline =
+      Math.floor(Date.now() / 1000) - 120
+    Fs.writeFileSync(Path.join(operations, hash + '.json'), JSON.stringify(saved))
+    const expired = await Cli.run(['wallet', 'funding', 'recover', id], { home, env })
+    expect(expired.json).toMatchObject({ id, status: 'action_required' })
+    expect(Fs.existsSync(attempt)).toBe(true)
+  })
+
   test('funding recover forgets an abandoned attempt that never started', async () => {
     const empty = Env.home()
     const directory = Path.join(empty, 'id', 'funding', 'attempts')
@@ -261,6 +392,12 @@ describe('funding', () => {
     Fs.writeFileSync(Path.join(directory, `${hash}.json`), JSON.stringify(record))
 
     const list = await Cli.run(['wallet', 'funding', 'list'], { home: empty })
+    const path = Path.join(directory, `${hash}.json`)
+    Fs.writeFileSync(path, JSON.stringify({ ...record, claimedAt: Math.floor(Date.now() / 1000) }))
+    const renewed = await Cli.run(['wallet', 'funding', 'recover', id], { home: empty })
+    expect(renewed.json.status).toBe('pending')
+    expect(Fs.existsSync(path)).toBe(true)
+    Fs.writeFileSync(path, JSON.stringify(record))
     const recover = await Cli.run(['wallet', 'funding', 'recover', id], { home: empty })
     const after = await Cli.run(['wallet', 'funding', 'list'], { home: empty })
 

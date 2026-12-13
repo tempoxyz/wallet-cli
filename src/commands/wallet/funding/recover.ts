@@ -1,6 +1,6 @@
 /**
- * `tempo wallet funding recover`: asks the route of a funding operation how it stands, and confirms
- * a delivery on the destination. It never quotes or sends. A settled attempt is forgotten, so the
+ * `tempo wallet funding recover`: asks the route of a funding operation how it stands, and keeps
+ * attempts whose delivery the route cannot prove. It never quotes or sends. A settled attempt is forgotten, so the
  * request funds again.
  * @module
  */
@@ -27,7 +27,7 @@ export default Cli.command({
     status: z
       .enum(['action_required', 'completed', 'not_started', 'pending', 'refunded'])
       .describe(
-        'completed: the USDC arrived. refunded: the tokens came back. pending: still in flight. action_required: contact Relay',
+        'completed: the USDC arrived. refunded: the tokens came back. pending: still in flight. action_required: verify the transfer with the bridge provider',
       ),
   }),
   render: Human.render,
@@ -67,8 +67,7 @@ export default Cli.command({
 
     if (!operation) {
       // A young attempt can belong to a request that did not claim its operation yet.
-      if (attempt && !Funding.abandoned(attempt)) return pending(null)
-      Funding.remove(env, { id })
+      if (attempt && !(await Funding.abandon(env, attempt))) return pending(null)
       return { id, network: network.name, reference: null, status: 'not_started' as const }
     }
     const reference = operation.reference ?? operation.quote.reference
@@ -84,7 +83,7 @@ export default Cli.command({
         `Funding operation ${Errors.sanitize(id)} used a route that ${network.name} does not offer.`,
       )
     if (status === 'pending') return pending(reference)
-    if (status === 'completed' || status === 'refunded') Funding.remove(env, { id })
+    if (status === 'refunded') Funding.remove(env, { id })
     return {
       id,
       network: network.name,

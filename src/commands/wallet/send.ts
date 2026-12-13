@@ -7,6 +7,7 @@
 import { Cli, z } from 'incur'
 
 import * as Context from '../../internal/Context.ts'
+import * as Errors from '../../internal/Errors.ts'
 import * as Login from '../../internal/Login.ts'
 import * as Network from '../../internal/Network.ts'
 import * as Process from '../../internal/Process.ts'
@@ -126,13 +127,17 @@ export default Cli.command({
     ].join('\n')
   },
   async run(c) {
-    const context = Context.from(c, { onCode: Login.onCode({ browser: false }) })
-    const to = Transfer.recipient(c.args.to)
+    const context = Context.from(c, {
+      onCode: Login.onCode({ browser: false }),
+      submission: c.options.idempotencyKey === undefined ? undefined : { sent: false },
+    })
+    const to = await Transfer.recipient(c.args.to)
     const [token, feeToken] = await Promise.all([
       Tokens.resolve(context.network, c.args.token),
       c.options.feeToken ? Tokens.resolve(context.network, c.options.feeToken) : undefined,
     ])
     const amount = Tokens.parse(c.args.amount, token.decimals)
+    if (amount === 0n) throw Errors.usage('The amount is zero. Pass an amount greater than zero.')
     const memo = c.options.memo === undefined ? undefined : Transfer.memo(c.options.memo)
     const options = {
       amount,
