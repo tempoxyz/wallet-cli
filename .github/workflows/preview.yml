@@ -100,12 +100,18 @@ jobs:
             exit 0
           fi
           TAG="preview-${GITHUB_SHA}"
-          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
-            echo "$TAG is already published."
-            exit 0
+          API="repos/${GITHUB_REPOSITORY}"
+          REF=$(gh api "$API/git/matching-refs/tags/$TAG" | jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .object.sha')
+          if [ -z "$REF" ]; then
+            gh api "$API/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          elif [ "$REF" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG points to $REF instead of $GITHUB_SHA."
+            exit 1
           fi
-          SHORT="${GITHUB_SHA::7}"
-          cat > notes.md <<EOF
+
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            SHORT="${GITHUB_SHA::7}"
+            cat > notes.md <<EOF
           A preview of \`main\` at ${GITHUB_SHA}.
 
           Download the binary of your platform, and run it in place of \`tempo wallet\` or \`tempo request\`:
@@ -118,12 +124,31 @@ jobs:
 
           Set \`TEMPO_HOME\` to another folder, such as \`~/.tempo-preview\`, to keep the preview's session and access keys apart.
           EOF
-          gh release create "$TAG" artifacts/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --prerelease \
-            --latest=false \
-            --title "Preview (${SHORT})" \
-            --notes-file notes.md
+            gh release create "$TAG" artifacts/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --prerelease \
+              --latest=false \
+              --title "Preview (${SHORT})" \
+              --notes-file notes.md
+          fi
+
+          # Check the published tag and every asset, including on reruns.
+          gh api "$API/git/ref/tags/$TAG" | jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha' >/dev/null
+          gh api "$API/releases/tags/$TAG" > release.json
+          jq -e '.prerelease and .immutable and (.draft | not)' release.json >/dev/null
+          (cd artifacts && sha256sum *) | sort > expected.txt
+          jq -r '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' release.json | sort > published.txt
+          diff -u expected.txt published.txt
+          echo "[Download $TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"
+
+          # Keep the newest 20 commit previews. Exclude stable releases and the original preview.
+          gh api "$API/releases?per_page=100" --paginate --slurp | jq -r '
+            add | map(select(.prerelease and (.draft | not) and (.tag_name | test("^preview-[0-9a-f]{40}$"))))
+            | sort_by(.published_at) | reverse | .[20:][].tag_name
+          ' > expired.txt
+          while read -r OLD; do
+            gh release delete "$OLD" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done < expired.txt
 
 permissions: {}
