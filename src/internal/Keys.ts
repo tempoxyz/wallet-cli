@@ -31,11 +31,10 @@ export type Entry = {
    * an agent that sent only its public key.
    */
   kind: 'external' | 'local' | 'login'
-  /**
-   * The spending limits that the user approved, in token units. Absent for an access key without
-   * limits, which spends any amount of any token.
-   */
-  limits?: readonly Limit[] | undefined
+  /** The spending limits in token units. Keep an array for all store readers. */
+  limits: readonly Limit[]
+  /** Why the array has no entries. Without this field an empty array permits no spending. */
+  limitStatus?: 'unknown' | 'unlimited' | undefined
   /** The name, unique on the network. */
   name: string
   /** The access key's secp256k1 private key. Present only for `local`, in place of `jwk`. */
@@ -206,4 +205,19 @@ export function parseLimit(value: string) {
 /** Formats a limit for output, such as `"5 USDC.e per 1d"`. */
 export function formatLimit(limit: Limit) {
   return `${limit.limit} ${limit.symbol ?? limit.token}${limit.period ? ` per ${limit.period}` : ''}`
+}
+
+/** Returns the known limits, null for unlimited spending, or unknown for an incomplete record. */
+export function limits<T>(entry: Entry, options: limits.Options<T>): T[] | null | 'unknown' {
+  const { map, policy } = options
+  if (entry.limitStatus === 'unlimited') return null
+  if (entry.limitStatus === 'unknown') return policy === 'unlimited' ? null : 'unknown'
+  return entry.limits.map(map)
+}
+
+export declare namespace limits {
+  type Options<T> = {
+    map: (limit: Limit, index: number) => T
+    policy?: 'limited' | 'unlimited' | undefined
+  }
 }

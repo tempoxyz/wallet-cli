@@ -27,8 +27,9 @@ export default Cli.command({
         limits: z
           .array(Output.limit.extend({ remaining: z.string().nullable() }))
           .nullable()
+          .or(z.literal('unknown'))
           .describe(
-            'The spending limits, or null for an access key without limits, which spends any amount',
+            'The spending limits, null for unlimited spending, or unknown for an incomplete record',
           ),
         name: z.string(),
         published: z
@@ -83,8 +84,8 @@ export default Cli.command({
               key.kind,
               state(key),
               Render.date(key.expiresAt),
-              key.limits === null
-                ? 'unlimited'
+              key.limits === null || key.limits === 'unknown'
+                ? (key.limits ?? 'unlimited')
                 : key.limits
                     .map((limit) => {
                       const left = limit.remaining === null ? '' : ` (${limit.remaining} left)`
@@ -141,8 +142,9 @@ export default Cli.command({
           expired: Boolean(entry.expiresAt && entry.expiresAt <= Date.now()),
           expiresAt: Authorization.iso(entry.expiresAt),
           kind: entry.kind,
-          limits:
-            entry.limits?.map((limit, position) => {
+          limits: Keys.limits(entry, {
+            policy: state?.spendPolicy,
+            map: (limit, position) => {
               const amount = state?.remaining[position]?.amount
               return {
                 ...limit,
@@ -153,7 +155,8 @@ export default Cli.command({
                       ? null
                       : Tokens.format(amount),
               }
-            }) ?? null,
+            },
+          }),
           name: entry.name,
           published: state ? (state.published ?? null) : null,
           revoked: state ? (state.revoked ?? null) : null,

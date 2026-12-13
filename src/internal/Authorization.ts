@@ -181,7 +181,7 @@ export function read(keyAuthorization: {
 /**
  * Returns the limits that the chain enforces: each signed limit of `signed`, as {@link read}
  * returns them. A requested limit of `requested` that matches a signed one keeps its own form,
- * such as the period `1d`, and the symbol that it names. Returns `undefined` for no signed list.
+ * such as the period `1d`, and the symbol that it names. Marks an absent signed list as unlimited.
  */
 export function approved(
   requested: readonly Keys.Limit[],
@@ -193,16 +193,21 @@ export function approved(
     const match = /^(\d+)([dhmsw])$/.exec(period)
     return match ? Number(match[1]) * units[match[2] as keyof typeof units] : Number.NaN
   }
-  return signed?.map((limit): Keys.Limit => {
-    const asked = requested.find((entry) => entry.token.toLowerCase() === limit.token.toLowerCase())
-    if (
-      asked &&
-      Tokens.parse(asked.limit, 6) === Tokens.parse(limit.limit, 6) &&
-      seconds(asked.period) === seconds(limit.period)
-    )
-      return asked
-    return { ...limit, ...(asked?.symbol ? { symbol: asked.symbol } : {}) }
-  })
+  if (!signed) return { limits: [], limitStatus: 'unlimited' as const }
+  return {
+    limits: signed.map((limit): Keys.Limit => {
+      const asked = requested.find(
+        (entry) => entry.token.toLowerCase() === limit.token.toLowerCase(),
+      )
+      if (
+        asked &&
+        Tokens.parse(asked.limit, 6) === Tokens.parse(limit.limit, 6) &&
+        seconds(asked.period) === seconds(limit.period)
+      )
+        return asked
+      return { ...limit, ...(asked?.symbol ? { symbol: asked.symbol } : {}) }
+    }),
+  }
 }
 
 /** Formats a time in milliseconds as an ISO 8601 string, or `null` for none. */

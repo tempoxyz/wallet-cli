@@ -31,8 +31,9 @@ export default Cli.command({
         limits: z
           .array(Output.limit.extend({ remaining: z.string().nullable() }))
           .nullable()
+          .or(z.literal('unknown'))
           .describe(
-            'The spending limits, or null for an access key without limits, which spends any amount',
+            'The spending limits, null for unlimited spending, or unknown for an incomplete record',
           ),
         name: z.string(),
         published: z
@@ -61,11 +62,14 @@ export default Cli.command({
   render(data) {
     const { key, remotePayer } = data
     const amounts = Render.align(data.balances.map((balance) => balance.amount))
-    const limits = key?.limits?.map((limit) => {
-      const period = limit.period ? ` per ${limit.period}` : ''
-      const left = limit.remaining === null ? '' : `, ${limit.remaining} left`
-      return `${Render.amount(limit.limit, limit.symbol)}${period}${left}`
-    })
+    const limits =
+      key?.limits === 'unknown'
+        ? ['unknown']
+        : key?.limits?.map((limit) => {
+            const period = limit.period ? ` per ${limit.period}` : ''
+            const left = limit.remaining === null ? '' : `, ${limit.remaining} left`
+            return `${Render.amount(limit.limit, limit.symbol)}${period}${left}`
+          })
     const expires = Render.date(key?.expiresAt)
     const payer = remotePayer?.balances
       .map((balance) => `${balance.network} ${balance.amount ?? '?'} USDC`)
@@ -144,8 +148,9 @@ export default Cli.command({
           ? {
               address: signer.address,
               expiresAt: Authorization.iso(entry.expiresAt),
-              limits:
-                entry.limits?.map((limit, index) => {
+              limits: Keys.limits(entry, {
+                policy: state?.spendPolicy,
+                map: (limit, index) => {
                   const amount = state?.remaining[index]?.amount
                   return {
                     ...limit,
@@ -157,7 +162,8 @@ export default Cli.command({
                           ? null
                           : Tokens.format(amount),
                   }
-                }) ?? null,
+                },
+              }),
               name: entry.name,
               published: state ? (state.published ?? null) : null,
             }

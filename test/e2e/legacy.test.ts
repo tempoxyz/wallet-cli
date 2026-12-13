@@ -18,6 +18,14 @@ import * as Env from './Env.ts'
 import * as Users from './Users.ts'
 
 const home = Env.home()
+const session = Env.home()
+
+/** Reuse the approved device session without another email code for each import. */
+function fresh() {
+  const dir = Env.home()
+  Fs.cpSync(Path.join(session, 'id'), Path.join(dir, 'id'), { recursive: true })
+  return dir
+}
 const recipient = '0x000000000000000000000000000000000000dEaD'
 let login: Awaited<ReturnType<typeof Users.login>>
 
@@ -133,6 +141,7 @@ beforeAll(async () => {
   login = await Users.login({ args: ['--limit', '100:pathUSD'], home, name: 'laptop' })
   p256 = await approve('p256')
   secp256k1 = await approve('secp256k1')
+  Fs.cpSync(Path.join(home, 'id'), Path.join(session, 'id'), { recursive: true })
   const payerKey = generatePrivateKey()
   remotePayer = privateKeyToAccount(payerKey).address
   write(home, [p256.record, secp256k1.record], {
@@ -202,8 +211,7 @@ describe("the earlier CLI's store", () => {
 
   test('signs with an access key that the chain registered, whose authorization the earlier CLI dropped', async () => {
     // The earlier CLI drops the key authorization once the first transaction registers the access key.
-    const other = Env.home()
-    await Users.login({ fund: false, home: other, name: 'desktop', user: login.user })
+    const other = fresh()
     const { keyAuthorization: _, ...record } = secp256k1.record
     write(other, [record])
 
@@ -217,8 +225,7 @@ describe("the earlier CLI's store", () => {
   })
 
   test('copies an access key without limits as unlimited, and signs with it', async () => {
-    const other = Env.home()
-    await Users.login({ fund: false, home: other, name: 'desktop', user: login.user })
+    const other = fresh()
     write(other, [{ ...secp256k1.record, keyAuthorization: undefined, limits: undefined }])
 
     const { keys } = await copied(other)
@@ -235,29 +242,60 @@ describe("the earlier CLI's store", () => {
     expect(run.json).toMatchObject({ status: 'success' })
   })
 
-  test('copies an empty list of limits as unlimited, unless the record holds the exact permissions', async () => {
-    // An earlier CLI that recorded no permissions did not say whether an empty list is whole.
-    const unknown = Env.home()
-    const exact = Env.home()
-    await Users.login({ fund: false, home: unknown, name: 'desktop', user: login.user })
-    await Users.login({ fund: false, home: exact, name: 'server', user: login.user })
+  test('keeps incomplete permissions distinct from an exact empty list across imports', async () => {
+    const unknown = fresh()
+    const exact = fresh()
     const record = { ...p256.record, keyAuthorization: undefined, limits: [] }
     write(unknown, [{ ...record, permissionSemantics: undefined }])
-    write(exact, [{ ...record, permissionSemantics: 1 }])
+    write(exact, [record, { ...record, limits: undefined }])
+    await copied(exact)
 
-    const { keys: unlimited } = await copied(unknown)
+    const { keys: incomplete } = await copied(unknown)
     const { keys: spendless } = await copied(exact)
 
-    expect(unlimited).toEqual([expect.objectContaining({ limits: null, name: p256.name })])
+    expect(incomplete).toEqual([expect.objectContaining({ limits: 'unknown', name: p256.name })])
     expect(authorization(p256.name, unknown)).not.toHaveProperty('limits')
     expect(spendless).toEqual([expect.objectContaining({ limits: [], name: p256.name })])
     expect(authorization(p256.name, exact)).toMatchObject({ limits: [] })
   })
 
+  test('keeps the stored authorization when a legacy record changes', async () => {
+    const other = fresh()
+    const record = { ...secp256k1.record, keyAuthorization: undefined, limits: [] }
+    write(other, [record])
+    await copied(other)
+    const original = authorization(secp256k1.name, other)
+    for (const change of [{ expiry: 1 }, { keyAuthorization: p256.record.keyAuthorization }]) {
+      write(other, [{ ...record, limits: undefined, ...change }])
+      await copied(other)
+      expect(authorization(secp256k1.name, other)).toEqual(original)
+    }
+
+    const file = Path.join(other, 'id', 'store.local.json')
+    const store = Json.parse(Fs.readFileSync(file, 'utf8')) as Record<
+      string,
+      { value: { account: string; keyAuthorization: KeyAuthorization.Rpc; name: string }[] }
+    >
+    const item = Object.keys(store).find((item) => item.endsWith('tempo-wallet:keys'))!
+    const key = store[item]!.value.find((entry) => entry.name === secp256k1.name)!
+    key.account = recipient
+    Fs.writeFileSync(file, Json.stringify(store))
+    write(other, [{ ...record, limits: undefined }])
+    await copied(other)
+    expect(authorization(secp256k1.name, other)).toEqual(original)
+
+    key.account = login.account
+    key.keyAuthorization = KeyAuthorization.toRpc(
+      secp256k1.record.keyAuthorization as Parameters<typeof KeyAuthorization.toRpc>[0],
+    )
+    Fs.writeFileSync(file, Json.stringify(store))
+    await copied(other)
+    expect(authorization(secp256k1.name, other)).toEqual(key.keyAuthorization)
+  })
+
   test('repairs a copy that holds an empty list for an access key without limits', async () => {
-    const other = Env.home()
-    await Users.login({ fund: false, home: other, name: 'desktop', user: login.user })
-    write(other, [secp256k1.record])
+    const other = fresh()
+    write(other, [{ ...secp256k1.record, keyAuthorization: undefined }])
     const { keys: before } = await copied(other)
 
     // Rewrite the copy as an earlier version made it, and the earlier CLI's record as it holds it.
@@ -281,6 +319,14 @@ describe("the earlier CLI's store", () => {
       expect.objectContaining({ limits: [expect.objectContaining({ limit: '5' })] }),
     ])
     expect(broken).toMatchObject({ limits: [] })
+    const repaired = Json.parse(Fs.readFileSync(file, 'utf8')) as typeof store
+    expect(repaired[item]!.value.find((key) => key.name === secp256k1.name)).toMatchObject({
+      limits: [],
+      limitStatus: 'unlimited',
+    })
+    const refresh = await Cli.run(['wallet', 'keys', 'refresh', secp256k1.name], { home: other })
+    expect(refresh.exitCode).not.toBe(0)
+    expect(refresh.stdout + refresh.stderr).toContain('cannot preserve')
     expect(after).toEqual([
       expect.objectContaining({
         address: secp256k1.address,
