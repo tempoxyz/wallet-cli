@@ -118,6 +118,7 @@ export async function signer(context: Context) {
     return {
       account: account(current),
       address: current.accessKey.keyAuthorization.keyId as `0x${string}`,
+      expiresAt: login?.expiresAt,
       fixed: undefined,
       name: login?.name ?? 'login',
     }
@@ -145,6 +146,7 @@ export async function signer(context: Context) {
   return {
     account: entry.account,
     address: entry.address,
+    expiresAt: entry.expiresAt,
     fixed: {
       accessKey: {
         account: entry.account,

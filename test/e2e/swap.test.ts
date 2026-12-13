@@ -4,6 +4,9 @@
  * no deployment on the local chain, so only its refusal runs here.
  * @module
  */
+import * as Fs from 'node:fs'
+import * as Path from 'node:path'
+
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
 import * as Users from './Users.ts'
@@ -235,12 +238,57 @@ describe('swap', () => {
   })
 })
 
+describe('swap with a saved registration after a chain reset', () => {
+  test('restores the authorization for a preview and the first send', async () => {
+    const home = Env.home()
+    const { account, run } = await Users.login({
+      args: ['--limit', '50:pathUSD', '--scope', 'dex'],
+      home,
+    })
+    // The store remembers the registration, but the local chain does not hold it.
+    const file = Path.join(home, 'id', 'store.local.json')
+    const store = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    const registration = [
+      run.json.chainId,
+      account.toLowerCase(),
+      run.json.accessKey.address.toLowerCase(),
+    ]
+    store[`tempo-id:registered:${JSON.stringify(registration)}`] = { value: {} }
+    Fs.writeFileSync(file, JSON.stringify(store), { mode: 0o600 })
+
+    const swap = ['wallet', 'swap', '1', 'pathUSD', 'alphaUSD']
+    const preview = await Cli.run([...swap, '--dry-run'], { home })
+    expect(preview.json).toMatchObject({ status: 'dry_run' })
+    const sent = await Cli.run([...swap, '--yes'], { home })
+    expect(sent.json).toMatchObject({ status: 'success' })
+  })
+})
+
 describe('swap at the limit of the access key', () => {
   let home: string
 
   beforeAll(async () => {
     home = Env.home()
     await Users.login({ args: ['--limit', '5:pathUSD', '--scope', 'dex'], home })
+  })
+
+  test('offers a device code only for an interactive send above the limit', async () => {
+    const home = Env.home()
+    await Users.login({ args: ['--limit', '5:pathUSD', '--scope', 'dex'], home })
+    const swap = ['wallet', 'swap', '2', 'pathUSD', 'alphaUSD']
+    const first = await Cli.run([...swap, '--yes'], { home })
+    expect(first.json).toMatchObject({ status: 'success' })
+    for (const option of ['--dry-run', '--yes']) {
+      const run = await Cli.run([...swap, option], { home })
+      expect(run.json).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+    }
+
+    const terminal = Cli.start([...swap, '--yes'], { home, tty: true })
+    try {
+      await terminal.waitFor(/Open \S+/)
+    } finally {
+      terminal.kill()
+    }
   })
 
   test('fails with E_LIMIT_EXCEEDED when the fee takes the swap over the limit, and sends nothing', async () => {

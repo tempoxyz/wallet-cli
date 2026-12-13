@@ -70,9 +70,17 @@ export type AccessKeyState = {
  */
 export async function accessKey(
   network: Network.Network,
-  options: { account: `0x${string}`; address: `0x${string}`; tokens: readonly `0x${string}`[] },
+  options: {
+    account: `0x${string}`
+    address: `0x${string}`
+    rpc?: import('viem').Client
+    tokens: readonly `0x${string}`[]
+  },
 ): Promise<AccessKeyState> {
-  const [rpc, { Actions }] = await Promise.all([client(network), import('viem/tempo')])
+  const [rpc, { Actions }] = await Promise.all([
+    options.rpc ?? client(network),
+    import('viem/tempo'),
+  ])
   const [metadata, ...remaining] = await Promise.all([
     Actions.accessKey
       .getMetadata(rpc as never, { accessKey: options.address, account: options.account })
@@ -109,10 +117,10 @@ export type Balance = Tokens.Token & {
  */
 export async function balances(
   network: Network.Network,
-  options: { account: `0x${string}`; tokens: readonly Tokens.Token[] },
+  options: { account: `0x${string}`; rpc?: import('viem').Client; tokens: readonly Tokens.Token[] },
 ): Promise<Balance[]> {
   const [rpc, { Abis }, { readContract }] = await Promise.all([
-    client(network),
+    options.rpc ?? client(network),
     import('viem/tempo'),
     import('viem/actions'),
   ])

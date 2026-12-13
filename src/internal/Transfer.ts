@@ -51,6 +51,11 @@ export function recipient(value: string) {
   return value.toLowerCase() as `0x${string}`
 }
 
+/** Whether the SDK can show a device code to replace the session's access key. */
+export function canRetry(context: Context.Context) {
+  return Process.interactive() && !context.agent
+}
+
 /**
  * Returns the Viem client of the signing access key. In a terminal, a transaction above the
  * access key's limit shows a device code for a new access key. Elsewhere, it fails.
@@ -62,7 +67,7 @@ export async function client(
   const accounts = await context.accounts()
   return accounts.viem({
     ...(signer.fixed ? { session: signer.fixed } : {}),
-    retry: Process.interactive() && !context.agent,
+    retry: canRetry(context),
   })
 }
 
@@ -73,6 +78,7 @@ export async function client(
 export async function normalize(error: unknown): Promise<Errors.CliError> {
   if (error instanceof Errors.CliError) return error
   const text = describe(error)
+  if (/KeyExpired|ExpiryInPast/i.test(text)) return Errors.keyExpired()
   if (/SpendingLimitExceeded|spending limit/i.test(text))
     return Errors.from(
       'E_LIMIT_EXCEEDED',
