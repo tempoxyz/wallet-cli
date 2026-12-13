@@ -1,8 +1,7 @@
-# Allow the jobs that run in the release environment (Changelog Generate)
-# to mint a short-lived token to push release automation commits and open
-# or update pull requests. Replaces the release-bot GitHub App credential
-# wiring, which was never configured for this repository.
-subject: repo:tempoxyz@211589300/wallet-cli@1266776969:environment:release
+# Only the default branch workflow can add changelog entries to same-repository PRs.
+subject: repo:tempoxyz@211589300/wallet-cli@1266776969:ref:refs/heads/main
+claim_pattern:
+  event_name: pull_request_target
+  job_workflow_ref: tempoxyz/wallet-cli/\.github/workflows/changelog-generate\.yml@refs/heads/main
 permissions:
   contents: write
-  pull_requests: write

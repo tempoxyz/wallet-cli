@@ -57,6 +57,12 @@
     "qr": "catalog:",
     "viem": "catalog:"
   },
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "catalog:",
+    "@oven/bun-darwin-x64-baseline": "catalog:",
+    "@oven/bun-linux-aarch64": "catalog:",
+    "@oven/bun-linux-x64-baseline": "catalog:"
+  },
   "packageManager": "pnpm@11.0.8",
   "sideEffects": false,
   "exports": {}
