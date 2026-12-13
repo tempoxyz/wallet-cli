@@ -49,6 +49,11 @@ export async function probe(url: string, options: { timeout?: number | undefined
 /** The chain's state of an access key. */
 export type AccessKeyState = {
   /**
+   * Whether the chain enforces the limits of the access key. `false` for an access key without
+   * limits, and for one that the chain does not hold. `undefined` when the read failed.
+   */
+  limited: boolean | undefined
+  /**
    * Whether the chain registered the access key. An access key registers with its first
    * transaction. `undefined` when the read failed.
    */
@@ -62,14 +67,22 @@ export type AccessKeyState = {
 }
 
 /**
- * Reads the chain's state of the access key `address` of `account`: whether it is registered or
- * revoked, and the amount left of each token in `tokens`. All reads go out in one batch.
+ * Reads the chain's state of the access key `address` of `account`: whether it is registered,
+ * limited, or revoked, and the amount left of each token in `tokens`. All reads go out in one batch.
  */
 export async function accessKey(
   network: Network.Network,
-  options: { account: `0x${string}`; address: `0x${string}`; tokens: readonly `0x${string}`[] },
+  options: {
+    account: `0x${string}`
+    address: `0x${string}`
+    rpc?: import('viem').Client
+    tokens: readonly `0x${string}`[]
+  },
 ): Promise<AccessKeyState> {
-  const [rpc, { Actions }] = await Promise.all([client(network), import('viem/tempo')])
+  const [rpc, { Actions }] = await Promise.all([
+    options.rpc ?? client(network),
+    import('viem/tempo'),
+  ])
   const [metadata, ...remaining] = await Promise.all([
     Actions.accessKey
       .getMetadata(rpc as never, { accessKey: options.address, account: options.account })
@@ -87,6 +100,7 @@ export async function accessKey(
   ])
   const zero = '0x0000000000000000000000000000000000000000'
   return {
+    limited: metadata ? metadata.spendPolicy === 'limited' : undefined,
     published: metadata ? metadata.address.toLowerCase() !== zero : undefined,
     remaining: options.tokens.map((token, index) => ({ amount: remaining[index], token })),
     revoked: metadata?.isRevoked,
@@ -107,10 +121,10 @@ export type Balance = Tokens.Token & {
  */
 export async function balances(
   network: Network.Network,
-  options: { account: `0x${string}`; tokens: readonly Tokens.Token[] },
+  options: { account: `0x${string}`; rpc?: import('viem').Client; tokens: readonly Tokens.Token[] },
 ): Promise<Balance[]> {
   const [rpc, { Abis }, { readContract }] = await Promise.all([
-    client(network),
+    options.rpc ?? client(network),
     import('viem/tempo'),
     import('viem/actions'),
   ])

@@ -145,6 +145,17 @@ export function notAuthenticated(message = 'No user is logged in.') {
   })
 }
 
+/** Returns the refusal of an expired access key with the command to replace it. */
+export function keyExpired() {
+  return from(
+    'E_KEY_EXPIRED',
+    'The access key expired or was revoked. Run `tempo wallet keys refresh`.',
+    {
+      cta: [{ command: 'keys refresh', description: 'Approve a new access key' }],
+    },
+  )
+}
+
 /**
  * Returns the CLI error for an error of the SDK, the node, or the network, so each refusal names
  * its fix. Returns a {@link CliError} as it is.
@@ -154,14 +165,7 @@ export async function normalize(error: unknown): Promise<CliError> {
 
   const { Accounts } = await import('accounts/lite')
   if (error instanceof Accounts.SignedOutError) return notAuthenticated('The session ended.')
-  if (error instanceof Accounts.AccessKeyRequiredError)
-    return from(
-      'E_KEY_EXPIRED',
-      'The access key expired or was revoked. Run `tempo wallet keys refresh`.',
-      {
-        cta: [{ command: 'keys refresh', description: 'Approve a new access key' }],
-      },
-    )
+  if (error instanceof Accounts.AccessKeyRequiredError) return keyExpired()
   if (error instanceof Accounts.RequestError) {
     if (error.code === 'access_denied')
       return from(

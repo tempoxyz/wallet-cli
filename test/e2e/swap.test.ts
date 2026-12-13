@@ -4,6 +4,9 @@
  * no deployment on the local chain, so only its refusal runs here.
  * @module
  */
+import * as Fs from 'node:fs'
+import * as Path from 'node:path'
+
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
 import * as Users from './Users.ts'
@@ -170,6 +173,26 @@ describe('swap', () => {
     expect(run.json).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
   })
 
+  test('fails with E_INSUFFICIENT_FUNDS when the fee takes the swap over the balance', async () => {
+    const other = Env.home()
+    const { account } = await Users.login({
+      args: ['--limit', '5:pathUSD', '--scope', 'dex'],
+      fund: false,
+      home: other,
+    })
+    const sent = await Cli.run(['wallet', 'send', '1', 'pathUSD', account, '--yes'], { home })
+    const run = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--dry-run'], {
+      home: other,
+    })
+
+    expect(sent.json).toMatchObject({ status: 'success' })
+    expect(run.exitCode, run.stdout).toBe(4)
+    expect(run.json).toMatchObject({ code: 'E_INSUFFICIENT_FUNDS' })
+    expect(run.json.message).toMatch(
+      /^The pathUSD balance is too low: the swap needs up to 1\.\d+, and the balance is 1\./,
+    )
+  })
+
   test('fails with E_USAGE for an amount above the liquidity', async () => {
     const run = await Cli.run(
       ['wallet', 'swap', '100000000', 'pathUSD', 'alphaUSD', '--exact-out', '--dry-run'],
@@ -215,15 +238,106 @@ describe('swap', () => {
   })
 })
 
+describe('swap with a saved registration after a chain reset', () => {
+  test('restores the authorization for a preview and the first send', async () => {
+    const home = Env.home()
+    const { account, run } = await Users.login({
+      args: ['--limit', '50:pathUSD', '--scope', 'dex'],
+      home,
+    })
+    // The store remembers the registration, but the local chain does not hold it.
+    const file = Path.join(home, 'id', 'store.local.json')
+    const store = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    const registration = [
+      run.json.chainId,
+      account.toLowerCase(),
+      run.json.accessKey.address.toLowerCase(),
+    ]
+    store[`tempo-id:registered:${JSON.stringify(registration)}`] = { value: {} }
+    Fs.writeFileSync(file, JSON.stringify(store), { mode: 0o600 })
+
+    const swap = ['wallet', 'swap', '1', 'pathUSD', 'alphaUSD']
+    const preview = await Cli.run([...swap, '--dry-run'], { home })
+    expect(preview.json).toMatchObject({ status: 'dry_run' })
+    const sent = await Cli.run([...swap, '--yes'], { home })
+    expect(sent.json).toMatchObject({ status: 'success' })
+  })
+})
+
+describe('swap at the limit of the access key', () => {
+  let home: string
+
+  beforeAll(async () => {
+    home = Env.home()
+    await Users.login({ args: ['--limit', '5:pathUSD', '--scope', 'dex'], home })
+  })
+
+  test('offers a device code only for an interactive send above the limit', async () => {
+    const home = Env.home()
+    await Users.login({ args: ['--limit', '5:pathUSD', '--scope', 'dex'], home })
+    const swap = ['wallet', 'swap', '2', 'pathUSD', 'alphaUSD']
+    const first = await Cli.run([...swap, '--yes'], { home })
+    expect(first.json).toMatchObject({ status: 'success' })
+    for (const option of ['--dry-run', '--yes']) {
+      const run = await Cli.run([...swap, option], { home })
+      expect(run.json).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+    }
+
+    const terminal = Cli.start([...swap, '--yes'], { home, tty: true })
+    try {
+      await terminal.waitFor(/Open \S+/)
+    } finally {
+      terminal.kill()
+    }
+  })
+
+  test('fails with E_LIMIT_EXCEEDED when the fee takes the swap over the limit, and sends nothing', async () => {
+    // The `approve` and the swap each spend 2.5 of the limit of 5, and the fee comes on top.
+    const before = await balance(home, 'pathUSD')
+    const swap = ['wallet', 'swap', '2.5', 'pathUSD', 'alphaUSD']
+    const dryRun = await Cli.run([...swap, '--dry-run'], { home })
+    const yes = await Cli.run([...swap, '--yes'], { home })
+
+    for (const run of [dryRun, yes]) {
+      expect(run.exitCode, run.stdout).toBe(4)
+      expect(run.json).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+      expect(run.json.message).toMatch(
+        /^The swap needs up to 5\.\d+ pathUSD of the limit of the access key, and 5 is left\./,
+      )
+    }
+    expect(await balance(home, 'pathUSD')).toBe(before)
+  })
+
+  test('counts what the chain left of the limit after a swap', async () => {
+    const swapped = await Cli.run(['wallet', 'swap', '2', 'pathUSD', 'alphaUSD', '--yes'], {
+      home,
+    })
+    const over = await Cli.run(['wallet', 'swap', '0.5', 'pathUSD', 'alphaUSD', '--dry-run'], {
+      home,
+    })
+
+    expect(swapped.json).toMatchObject({ status: 'success' })
+    expect(over.exitCode, over.stdout).toBe(4)
+    expect(over.json).toMatchObject({ code: 'E_LIMIT_EXCEEDED' })
+    expect(over.json.message).toMatch(/needs up to 1\.\d+ pathUSD .+, and 0\.9\d+ is left\./)
+  })
+})
+
 describe('swap without --scope dex', () => {
-  test('fails with E_USAGE, and names --scope dex', async () => {
+  test('fails with E_USAGE before the prompt and in --dry-run, and names --scope dex', async () => {
     const home = Env.home()
     await Users.login({ args: ['--limit', '50:pathUSD'], home })
-    const run = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--yes'], { home })
+    const swap = ['wallet', 'swap', '1', 'pathUSD', 'alphaUSD']
+    const dryRun = await Cli.run([...swap, '--dry-run'], { home })
+    // Without --yes and without a terminal, a check after the prompt would fail with "Pass --yes".
+    const prompt = await Cli.run(swap, { home })
+    const yes = await Cli.run([...swap, '--yes'], { home })
 
-    expect(run.exitCode).toBe(2)
-    expect(run.json).toMatchObject({ code: 'E_USAGE' })
-    expect(run.json.message).toMatch(/--scope dex/)
+    for (const run of [dryRun, prompt, yes]) {
+      expect(run.exitCode, run.stdout).toBe(2)
+      expect(run.json).toMatchObject({ code: 'E_USAGE' })
+      expect(run.json.message).toMatch(/--scope dex/)
+    }
   })
 
   test('login refuses --scope mach on the local chain', async () => {
