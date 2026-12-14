@@ -18,7 +18,7 @@ type Client = import('viem').Client<
   import('viem').Account | undefined
 >
 
-/** How an operation stands: machine-fetch's report, confirmed on the destination for `completed`. */
+/** How an operation stands after the CLI checks the route report. */
 export type Status = 'actionRequired' | 'completed' | 'pending' | 'refunded'
 
 /**
@@ -101,12 +101,6 @@ export async function fund(client: Client, options: fund.Options): Promise<fund.
   })
   const store = FileStore.create({ directory: Funding.operations(env) })
   const resumed = attempt.reused ? await store.get(attempt.attemptId) : undefined
-  // Forgets an attempt that moved nothing, once no other run of the request can still claim it.
-  const abandon = async () => {
-    const operation = await Promise.resolve(store.get(attempt.attemptId)).catch(() => 'unknown')
-    if (operation === undefined && Funding.abandoned(attempt))
-      Funding.remove(env, { id: attempt.attemptId })
-  }
   const settled = () => Funding.remove(env, { id: attempt.attemptId })
   if (needed === 0n && !resumed) {
     settled()
@@ -134,14 +128,15 @@ export async function fund(client: Client, options: fund.Options): Promise<fund.
         payer: attempt.payer as `0x${string}`,
       })
 
-    const deadline = options.deadline ? options.deadline - Date.now() : undefined
-    if (deadline !== undefined && deadline < 1_000)
-      throw Errors.from(
-        'E_PAYMENT',
-        'The payment challenge expires before a bridge could deliver. Nothing moved. Send the request again for a new challenge.',
-      )
     for (const [index, source] of usable.entries()) {
       const funder = await create(client, { ...options, asset: source.asset, store })
+      // Each funder starts a relative clock. Every source shares the original expiry.
+      const deadline = options.deadline === undefined ? undefined : options.deadline - Date.now()
+      if (deadline !== undefined && (!Number.isFinite(deadline) || deadline < 1_000))
+        throw Errors.from(
+          'E_PAYMENT',
+          'The payment challenge expires before a bridge could deliver. Check funding status before you try again.',
+        )
       try {
         await funder.ensureBalance({
           ...(deadline === undefined ? {} : { deadlineMs: deadline }),
@@ -149,6 +144,8 @@ export async function fund(client: Client, options: fund.Options): Promise<fund.
             { amount: options.limit, asset: source.asset, network: `eip155:${network.chainId}` },
           ],
           maxSlippageBps: options.slippage,
+          // Only this balance-checked path writes completion for these operation IDs.
+          metadata: { walletFundingId: attempt.attemptId },
           minimum: options.amount,
           operationId: attempt.attemptId,
           ...(options.signal ? { signal: options.signal } : {}),
@@ -166,7 +163,7 @@ export async function fund(client: Client, options: fund.Options): Promise<fund.
     }
     throw new Error('No source token remains.')
   } catch (error) {
-    await abandon().catch(() => undefined)
+    await Funding.abandon(env, attempt).catch(() => undefined)
     throw await normalize(error, { id: attempt.attemptId })
   }
 }
@@ -208,26 +205,23 @@ export declare namespace fund {
 }
 
 /**
- * Returns how the operation of attempt `id` stands, from its route, within `options.seconds`. A
- * `completed` report counts only once a destination transaction that the route names transferred
- * the USDC to the payer. The payer's balance proves nothing, since it can hold USDC from before.
- * Returns `undefined` for an operation that no route of the network serves.
+ * Reads the route status. A provider report without evidence specific to this operation
+ * needs reconciliation. A route absent from the network returns `undefined`.
  */
 export async function status(
   operation: import('machine-fetch/cross-chain').CrossChain.Operation,
   options: { env: NodeJS.ProcessEnv; network: Network.Network; seconds: number },
 ): Promise<Status | undefined> {
-  const [{ CrossChainFunder }, { FileStore }, Chains, Rpc] = await Promise.all([
-    import('machine-fetch/cross-chain'),
-    import('machine-fetch/stores'),
-    import('./Chains.ts'),
-    import('./Rpc.ts'),
-  ])
+  const [Chains, Rpc] = await Promise.all([import('./Chains.ts'), import('./Rpc.ts')])
   const { env, network } = options
   const destination = (await Chains.destinations(env, { chainId: network.chainId })).find(
     (entry) => entry.chainId === operation.request.to.chainId,
   )
   if (!destination) return undefined
+  // Legacy recoveries could record completion from a provider reference alone. Only
+  // trust local completion of an operation that required the payment balance.
+  if (operation.completedAt !== undefined && operation.metadata?.walletFundingId === operation.id)
+    return 'completed'
   const client = (await Rpc.client(network)) as Client
   const route = (
     await routes(client, {
@@ -242,21 +236,11 @@ export async function status(
   const { status } = await route.status(operation, {
     signal: AbortSignal.timeout(options.seconds * 1000),
   })
-  if (status !== 'completed') return status
-  const funder = CrossChainFunder.create({
-    // The payer's balance proves no delivery, so only the destination transactions count.
-    balance: () => 0n,
-    delivered: (input) => delivered(destination, input).catch(() => 0n),
-    from: operation.request.from,
-    operations: FileStore.create({ directory: Funding.operations(env) }),
-    pollIntervalMs: 500,
-    routes: [route],
-    to: operation.request.to,
-  })
-  return funder.recover(operation.id, { deadlineMs: options.seconds * 1000 }).then(
-    () => 'completed' as const,
-    () => 'pending' as const,
-  )
+  // Neither a USDC transfer to this payer nor a Relay refund report identifies the
+  // source deposit. Only Stargate verifies a reverted or expired send on the source chain.
+  if (status === 'refunded' && operation.route === 'relay') return 'actionRequired'
+  if (status === 'completed') return 'actionRequired'
+  return status
 }
 
 /** Returns the operation of attempt `id` from the file store, or `undefined` without one. */
@@ -310,7 +294,6 @@ async function create(
   const { destination, network } = options
   return CrossChainFunder.create({
     balance: (account) => Chains.balance(destination, { owner: account.owner }),
-    delivered: (input) => delivered(destination, input),
     from: {
       asset: options.asset,
       chainId: network.chainId,
@@ -341,6 +324,7 @@ async function routes(
   client: Client,
   options: {
     asset: `0x${string}`
+    deadline?: number | undefined
     destination: Chains.Destination
     env: NodeJS.ProcessEnv
     fetch?: typeof globalThis.fetch | undefined
@@ -386,6 +370,7 @@ async function routes(
           url,
         }),
         {
+          deadline: options.deadline,
           log,
           pending: (reference) => `Waiting for Relay to deliver (request ${reference})`,
           submitted: (quote, reference) =>
@@ -412,6 +397,7 @@ async function routes(
           token: stargate.token,
         }),
         {
+          deadline: options.deadline,
           log,
           pending: (reference) => `Waiting for Stargate to deliver (transaction ${reference})`,
           submitted: (quote, reference) => {
@@ -428,6 +414,7 @@ async function routes(
 function progress<quote extends import('machine-fetch/cross-chain').CrossChain.BoundedQuote>(
   route: import('machine-fetch/cross-chain').CrossChain.Route<quote>,
   options: {
+    deadline?: number | undefined
     log: (line: string) => void
     pending: (reference: string) => string
     submitted: (quote: quote, reference: string) => string
@@ -451,36 +438,16 @@ function progress<quote extends import('machine-fetch/cross-chain').CrossChain.B
       return result
     },
     async submit(input) {
+      if (options.deadline !== undefined && Date.now() >= options.deadline)
+        throw Errors.from(
+          'E_PAYMENT',
+          'The payment challenge expired. Check funding status before you try again.',
+        )
       const result = await route.submit(input)
       options.log(options.submitted(input.quote, Errors.sanitize(result.reference)))
       return result
     },
   }
-}
-
-/**
- * Returns the USDC that the destination transaction `input.transaction` transferred to the owner of
- * `input.account`, in base units.
- */
-async function delivered(
-  destination: Chains.Destination,
-  input: { account: { owner: string }; transaction: string },
-) {
-  const viem = await import('viem')
-  const hash = input.transaction.match(/0x[0-9a-fA-F]{64}/)?.[0] as `0x${string}` | undefined
-  if (!hash) throw new Error('The destination transaction hash is malformed.')
-  const receipt = await viem
-    .createPublicClient({ transport: viem.http(destination.rpcUrl, { retryCount: 1 }) })
-    .getTransactionReceipt({ hash })
-  if (receipt.status !== 'success') return 0n
-  return viem
-    .parseEventLogs({ abi: viem.erc20Abi, eventName: 'Transfer', logs: receipt.logs })
-    .filter(
-      (log) =>
-        log.address.toLowerCase() === destination.usdc.address.toLowerCase() &&
-        log.args.to.toLowerCase() === input.account.owner.toLowerCase(),
-    )
-    .reduce((sum, log) => sum + log.args.value, 0n)
 }
 
 /** Returns the Tempo Account's balance of each token that bridges, most preferred first. */
@@ -501,11 +468,6 @@ async function sources(
   )
 }
 
-/**
- * Settles each other attempt to the same destination and payer before a new bridge. A completed or
- * refunded operation, and an abandoned attempt without one, is forgotten. One still in flight
- * stops the payment.
- */
 /**
  * Settles the saved bridges to `options.payer` on `options.chainId`, except attempt `options.except`.
  * A bridge that can still deliver keeps a share of the payer's USDC for its own payment.
@@ -535,11 +497,18 @@ export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Optio
     }
     const found = await operation(env, { id: earlier.attemptId })
     if (!found) {
-      if (Funding.abandoned(earlier)) Funding.remove(env, { id: earlier.attemptId })
+      await Funding.abandon(env, earlier)
       continue
     }
     const outcome = await status(found, { env, network, seconds: 10 }).catch(() => undefined)
-    if (outcome === 'completed' || outcome === 'refunded') {
+    // A delivered payment that has not dispatched yet still needs its full balance.
+    if (outcome === 'completed') {
+      if (!spend) throw inFlight(earlier.attemptId)
+      claimed += BigInt(earlier.requirement.amount)
+      pending ??= earlier.attemptId
+      continue
+    }
+    if (outcome === 'refunded') {
       Funding.remove(env, { id: earlier.attemptId })
       continue
     }
@@ -582,7 +551,7 @@ export declare namespace reconcile {
 function inFlight(id: string) {
   return Errors.from(
     'E_PAYMENT_OUTCOME_UNKNOWN',
-    `The bridge of funding operation ${id} can still deliver, so no new bridge started. Run \`tempo wallet funding recover ${id}\`, then send the request again.`,
+    `Funding operation ${id} reserves USDC. Run \`tempo wallet funding recover ${id}\` to check its status before retrying.`,
     { cta: [{ command: `funding recover ${id}`, description: 'Check the bridge' }] },
   )
 }

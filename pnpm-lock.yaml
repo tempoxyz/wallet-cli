@@ -6,6 +6,18 @@ settings:
 
 catalogs:
   default:
+    '@oven/bun-darwin-aarch64':
+      specifier: 1.4.4
+      version: 1.4.4
+    '@oven/bun-darwin-x64-baseline':
+      specifier: 1.4.4
+      version: 1.4.4
+    '@oven/bun-linux-aarch64':
+      specifier: 1.4.4
+      version: 1.4.4
+    '@oven/bun-linux-x64-baseline':
+      specifier: 1.4.4
+      version: 1.4.4
     '@types/node':
       specifier: 26.5.1
       version: 26.5.1
@@ -114,6 +126,19 @@ importers:
       zile:
         specifier: 'catalog:'
         version: 0.0.31(typescript@7.0.2)
+    optionalDependencies:
+      '@oven/bun-darwin-aarch64':
+        specifier: 'catalog:'
+        version: 1.4.4
+      '@oven/bun-darwin-x64-baseline':
+        specifier: 'catalog:'
+        version: 1.4.4
+      '@oven/bun-linux-aarch64':
+        specifier: 'catalog:'
+        version: 1.4.4
+      '@oven/bun-linux-x64-baseline':
+        specifier: 'catalog:'
+        version: 1.4.4
 
 packages:
 
@@ -254,6 +279,11 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@oven/bun-darwin-x64-baseline@1.4.4':
+    resolution: {integrity: sha512-uzSXckTnNNS7Un1ihiM31R7P5iKndZ65t6Zj3iI72SrfoV2uI97MKM8z1qer2oRHyqXHLUIJTIhj+qT5UeEjrw==}
+    cpu: [x64]
+    os: [darwin]
+
   '@oven/bun-darwin-x64@1.4.4':
     resolution: {integrity: sha512-oKGcxLsvh4oHjAo28nPm8c/xN0o/OmGyj1IHYc94vprkWsW2hNg2keEZt5f40cI5Hvu4jDlSRTR0UNpv1UIAxw==}
     cpu: [x64]
@@ -290,6 +320,12 @@ packages:
     resolution: {integrity: sha512-3dMicj9C1DhaIfDkwt/9GtpU0W+q+GazbG9OIlEyL3Q1BBEz2e6ZRz/JiO8D/ECC0caXAqvnpFudehcLlgIwWQ==}
     cpu: [x64]
     os: [android]
+
+  '@oven/bun-linux-x64-baseline@1.4.4':
+    resolution: {integrity: sha512-FBU6T21NT+i+rESbi0Z8A8G5xN51c+WZ0v6pIjI6szSzOlqVNv64nf7FPnwNIyxKD1M7Wg5cEobLC/QbzCeLtA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
 
   '@oven/bun-linux-x64-musl@1.4.4':
     resolution: {integrity: sha512-lEEjNOJJrbGZu2NVcPI4uXdILcpspezWkA8R/Jr0RCGhM6zQd0Y7JBIIKNAmbX59EeWpeEz7Q78iLbpcAUypUA==}
@@ -2436,6 +2472,9 @@ snapshots:
   '@oven/bun-darwin-aarch64@1.4.4':
     optional: true
 
+  '@oven/bun-darwin-x64-baseline@1.4.4':
+    optional: true
+
   '@oven/bun-darwin-x64@1.4.4':
     optional: true
 
@@ -2455,6 +2494,9 @@ snapshots:
     optional: true
 
   '@oven/bun-linux-x64-android@1.4.4':
+    optional: true
+
+  '@oven/bun-linux-x64-baseline@1.4.4':
     optional: true
 
   '@oven/bun-linux-x64-musl@1.4.4':

@@ -548,13 +548,17 @@ export async function closeCooperatively(client: Signer, record: Record) {
     ],
     polyfill: false,
   })
-  const credential = await mppx.createCredential(probe, {
+  const payment = await mppx.preparePayment(probe)
+  const credential = await payment.createCredential({
     action: 'close',
     channelId: record.channelId,
     cumulativeAmountRaw: record.cumulative,
     descriptor: record.descriptor,
   } as never)
-  const response = await fetch(record.requestUrl, { headers: { authorization: credential } })
+  const response = await fetch(
+    record.requestUrl,
+    payment.setCredential({ redirect: 'error' }, credential),
+  )
   if (!response.ok)
     throw Errors.from(
       'E_HTTP',
@@ -608,7 +612,10 @@ export async function close(
     if (requestedAt > 0) {
       const readyAt = requestedAt + gracePeriod
       if (readyAt > now) {
-        put(env, { ...record, closeRequestedAt: requestedAt, opened: false })
+        patch(env, {
+          channelId: record.channelId,
+          fn: () => ({ closeRequestedAt: requestedAt, opened: false }),
+        })
         return { ...base, remainingSeconds: readyAt - now, status: 'pending', txHash: null }
       }
       const txHash = await withdraw(client, record)
@@ -630,7 +637,7 @@ export async function close(
         remove(env, record)
         return { ...base, status: 'closed', txHash: null }
       }
-      put(env, { ...record, opened: false })
+      patch(env, { channelId: record.channelId, fn: () => ({ opened: false }) })
       return {
         ...base,
         error:
@@ -640,7 +647,10 @@ export async function close(
       }
     }
     const txHash = await requestClose(client, record)
-    put(env, { ...record, closeRequestedAt: now, opened: false })
+    patch(env, {
+      channelId: record.channelId,
+      fn: () => ({ closeRequestedAt: now, opened: false }),
+    })
     return { ...base, remainingSeconds: gracePeriod, status: 'pending', txHash }
   } catch (error) {
     const message = (error as { shortMessage?: string }).shortMessage ?? (error as Error).message

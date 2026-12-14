@@ -31,6 +31,7 @@ export function from(context: { agent?: boolean; globals?: unknown }, options: f
         ...(options.mpp ? { mpp: options.mpp } : {}),
         network,
         onCode: options.onCode,
+        submission: options.submission,
       })
       return instance
     },
@@ -38,6 +39,7 @@ export function from(context: { agent?: boolean; globals?: unknown }, options: f
     /** The access key name that `--key` or `TEMPO_ACCESS_KEY` selects. */
     keyName: globals.key ?? env.TEMPO_ACCESS_KEY,
     network,
+    submission: options.submission,
   }
 }
 
@@ -48,6 +50,7 @@ export declare namespace from {
     env?: NodeJS.ProcessEnv | undefined
     mpp?: Record<string, unknown> | undefined
     onCode?: TempoId.create.Options['onCode']
+    submission?: TempoId.create.Options['submission']
   }
 }
 

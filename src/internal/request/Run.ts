@@ -273,14 +273,6 @@ export async function execute(options: execute.Options) {
     throw Errors.from(
       'E_LIMIT_EXCEEDED',
       `The ${offer.intent} costs ${Tokens.format(amount)}, more than the spending cap of ${cap.value}. To allow it, run the command again with --max-spend ${Tokens.format(amount)}.`,
-      {
-        cta: [
-          {
-            command: `tempo request --max-spend ${Tokens.format(amount)} ${Process.quote(url)}`,
-            description: `Allow a payment of ${Tokens.format(amount)}`,
-          },
-        ],
-      },
     )
 
   // A free charge signs a proof for the challenge's realm, so only the realm's own origin may ask.
@@ -440,14 +432,6 @@ export async function execute(options: execute.Options) {
       throw Errors.from(
         'E_LIMIT_EXCEEDED',
         `The charge costs ${usdc(offer.amount)} USDC on ${destination.name}, more than the spending cap of ${cap.value}. To allow it, run the command again with --max-spend ${usdc(offer.amount)}.`,
-        {
-          cta: [
-            {
-              command: `tempo request --max-spend ${usdc(offer.amount)} ${Process.quote(url)}`,
-              description: `Allow a payment of ${usdc(offer.amount)}`,
-            },
-          ],
-        },
       )
 
     const found = (await payer(true))!
@@ -546,10 +530,16 @@ export async function execute(options: execute.Options) {
     // The attempt keeps the bridged USDC for a rerun of the same request.
     timedOut(funding !== undefined)
     log(`Paying ${usdc(offer.amount)} USDC on ${destination.name} at ${new URL(url).origin}`)
-    // The server holds the signed payment, so the bridged USDC counts as spent.
-    const response = await Evm.pay(found.account, { fetch, init: init, offer, url }).finally(() => {
-      funding?.settled()
-      earlier?.settled()
+    const response = await Evm.pay(found.account, {
+      // Only dispatch can give the service a signed payment. A failed signature leaves the attempt.
+      fetch: (input, init) =>
+        fetch(input, init).finally(() => {
+          funding?.settled()
+          earlier?.settled()
+        }),
+      init,
+      offer,
+      url,
     })
     const payment = response.ok
       ? {

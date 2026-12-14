@@ -115,6 +115,27 @@ export function abandoned(attempt: Attempt, options: { now?: number | undefined 
   return Math.floor((options.now ?? Date.now()) / 1000) - since >= abandonSeconds
 }
 
+/**
+ * Removes an abandoned attempt only if the operation lookup still finds nothing and no
+ * request renewed the claim during that lookup. Never await while holding the synchronous lock.
+ */
+export async function abandon(env: NodeJS.ProcessEnv, attempt: Attempt) {
+  if (!abandoned(attempt)) return false
+  const { FileStore } = await import('machine-fetch/stores')
+  const id = attempt.attemptId
+  if (await FileStore.create({ directory: operations(env) }).get(id)) return false
+  const release = Lock.acquire(Path.join(attempts(env), '.lock'), { timeout: 10_000 })
+  try {
+    const current = read(file(env, id))
+    if (!current) return true
+    if (current.claimedAt !== attempt.claimedAt || !abandoned(current)) return false
+    remove(env, { id })
+    return true
+  } finally {
+    release()
+  }
+}
+
 /** Removes the attempt `id`: its funds paid, came back, or never moved. */
 export function remove(env: NodeJS.ProcessEnv, options: { id: string }) {
   Fs.rmSync(file(env, options.id), { force: true })

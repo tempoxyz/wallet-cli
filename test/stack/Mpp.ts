@@ -103,6 +103,19 @@ export async function start(): Promise<Server> {
     sse: { poll: true },
     store,
   })
+  const authenticated = Mppx.create({
+    methods: [
+      tempo.session({
+        account: payee,
+        chainId: Chain.chain.id,
+        currency,
+        getClient: () => client as never,
+        store,
+      }),
+    ],
+    requiresAuth: true,
+    secretKey: crypto.randomUUID(),
+  })
   const payment = Mppx.create({
     methods: [
       tempo.charge({
@@ -391,10 +404,15 @@ export async function start(): Promise<Server> {
           headers: { 'content-type': 'text/event-stream' },
         })
       // An MPP `evm` charge of 0.01 USDC, without the x402 offer of the same charge.
+      case '/evm/expiring':
       case '/evm': {
-        const result = await payment.evm.charge({ amount: '0.01', description: 'A fortune' })(
-          request,
-        )
+        const result = await payment.evm.charge({
+          amount: '0.01',
+          description: 'A fortune',
+          ...(url.pathname === '/evm/expiring'
+            ? { expires: new Date(Date.now() + 800).toISOString() }
+            : {}),
+        })(request)
         if (result.status !== 402)
           return result.withReceipt(Response.json({ fortune: 'Paid in USDC with MPP.' }))
         const headers = new Headers(result.challenge.headers)
@@ -419,6 +437,15 @@ export async function start(): Promise<Server> {
         return Response.json({ free: true })
       case '/redirect':
         return new Response(null, { headers: { location: '/free' }, status: 302 })
+      case '/session/auth': {
+        const result = await authenticated.tempo.session({
+          amount: '0.01',
+          suggestedDeposit: '0.05',
+          unitType: 'request',
+        })(request)
+        if (result.status === 402) return result.challenge
+        return result.withReceipt(Response.json({ content: 'Paid with a voucher.' }))
+      }
       case '/session/drop':
       case '/session/fail':
       case '/session': {
