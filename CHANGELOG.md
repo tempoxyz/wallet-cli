@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4 (2026-12-14)
+
+### Patch Changes
+
+- `tempo wallet send` checks the recipient and amount before submission. Updated payment limits, session closing, and cross-chain funding recovery.
+
 ## 1.0.3 (2026-12-13)
 
 ### Patch Changes
