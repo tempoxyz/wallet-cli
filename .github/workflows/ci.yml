@@ -130,7 +130,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
 
       # Each shard starts its own local stack in the suite's global setup.
       - name: Run tests

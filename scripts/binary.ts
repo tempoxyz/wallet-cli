@@ -52,7 +52,11 @@ for (const name of packages)
     const file = Path.join(output, `${name}-${suffix}`)
     // Bun downloads missing targets outside pnpm. Require the runtime of the lockfile instead.
     const runtime = targets[suffix].replace('-arm64', '-aarch64')
-    const executable = Path.join(root, 'node_modules', '@oven', runtime, 'bin', 'bun')
+    // On ARM64, Bun's postinstall moves the native runtime from @oven to bun/bin/bun.exe.
+    const executable =
+      suffix === host() && process.arch === 'arm64'
+        ? Path.join(root, 'node_modules', 'bun', 'bin', 'bun.exe')
+        : Path.join(root, 'node_modules', '@oven', runtime, 'bin', 'bun')
     Fs.accessSync(executable, Fs.constants.X_OK)
     run('bun', [
       'build',

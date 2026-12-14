@@ -300,7 +300,13 @@ describe('send', () => {
     const args = ['wallet', 'send', '0.5', 'alphaUSD', recipient, '--idempotency-key', key, '--yes']
     const runs = await Promise.all([Cli.run(args, { home }), Cli.run(args, { home })])
 
-    expect(runs.filter((run) => run.json.status === 'success')).toHaveLength(1)
+    // The other run can see the claim before or after the receipt is recorded.
+    const sent = runs.find((run) => run.json.idempotentReplay === false)
+    expect(sent?.json).toMatchObject({ status: 'success' })
+    const other = runs.find((run) => run !== sent)
+    if (other?.json.idempotentReplay)
+      expect(other.json).toEqual({ ...sent?.json, idempotentReplay: true })
+    else expect(other?.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
     // The fee comes out of alphaUSD too, so the balance drops by a little more than one transfer.
     expect(Number(await balance(home, 'alphaUSD'))).toBeCloseTo(before - 0.5, 2)
   })
