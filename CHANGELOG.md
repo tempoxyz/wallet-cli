@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.5 (2026-12-14)
+
+### Patch Changes
+
+- Restored ARM64 builds for both CLI binaries on Linux and macOS.
+- Included the transfer checks, payment limits, session closing, and cross-chain funding recovery changes from the unpublished 1.0.4 build.
+
 ## 1.0.4 (2026-12-14)
 
 ### Patch Changes
