@@ -17,6 +17,22 @@ async function balance(home: string, token: string) {
   return Number(run.json.balances[0].amount)
 }
 
+describe('swap on a chain without MACH', () => {
+  test.each([
+    ['pathUSD', 'MACH', 'MACH has no minter on local. Buy MACH on mainnet or testnet.'],
+    [
+      'MACH',
+      'pathUSD',
+      'MACH cannot be swapped out. Run `tempo request --mach` to pay for services with it.',
+    ],
+  ])('refuses %s to %s before a quote', async (from, to, message) => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    const run = await Cli.run(['wallet', 'swap', '1', from, to, '--dry-run'], { home })
+    expect(run.json).toMatchObject({ code: 'E_USAGE', message })
+  })
+})
+
 describe('swap', () => {
   let home: string
   let login: Awaited<ReturnType<typeof Users.login>>
@@ -209,18 +225,6 @@ describe('swap', () => {
 
     expect(run.exitCode).toBe(2)
     expect(run.json.message).toMatch(/Pass --yes/)
-  })
-
-  test('fails with E_USAGE for MACH, which has no minter on the local chain', async () => {
-    const buy = await Cli.run(['wallet', 'swap', '1', 'pathUSD', 'MACH', '--dry-run'], { home })
-    const sell = await Cli.run(['wallet', 'swap', '1', 'MACH', 'pathUSD', '--dry-run'], { home })
-
-    expect(buy.json).toMatchObject({
-      code: 'E_USAGE',
-      message: 'MACH has no minter on local. Buy MACH on mainnet or testnet.',
-    })
-    expect(sell.json).toMatchObject({ code: 'E_USAGE' })
-    expect(sell.json.message).toMatch(/cannot be swapped out/)
   })
 
   test('fails with E_USAGE for bad input', async () => {

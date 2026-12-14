@@ -134,67 +134,6 @@ describe('request --funding auto', () => {
     })
   })
 
-  test('an earlier bridge that can still deliver blocks a payment only when the USDC cannot cover both', async () => {
-    // The first test's Relay bridge left its operation. With Relay unreachable, its status stays unknown.
-    const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
-    const operations = Path.join(home, 'id', 'funding', 'operations')
-    const { id } = Fs.readdirSync(operations)
-      .filter((entry) => entry.endsWith('.json'))
-      .map((entry) => JSON.parse(Fs.readFileSync(Path.join(operations, entry), 'utf8')).operation)
-      .find((operation) => operation.route === 'relay')
-    const attempt = Path.join(
-      home,
-      'id',
-      'funding',
-      'attempts',
-      `${Crypto.createHash('sha256').update(id).digest('hex')}.json`,
-    )
-    const earlier = (amount: string, fingerprint = 'f') =>
-      Fs.writeFileSync(
-        attempt,
-        JSON.stringify({
-          attemptId: id,
-          createdAt: Math.floor(Date.now() / 1000),
-          destination: { chainId: Evm.chainId, name: 'base' },
-          fingerprint,
-          payer: keys.json.remotePayer,
-          requirement: { amount, asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
-          source: '0x0000000000000000000000000000000000000002',
-          tempoChainId: 1337,
-          url: 'https://example.com',
-        }),
-      )
-    const chains = JSON.parse(Env.stack()!.TEMPO_DEV_CHAINS!)
-    delete chains.tempo['1337'].relay
-    delete chains.tempo['1337'].stargate
-    const pay = () =>
-      Cli.run(['request', '--funding', 'auto', server.url('/x402')], {
-        env: { TEMPO_DEV_CHAINS: JSON.stringify(chains), TEMPO_RELAY_URL: 'http://127.0.0.1:9' },
-        home,
-      })
-
-    // The payer holds 0.03 USDC, less than the 1 USDC that the earlier payment needs.
-    earlier('1000000')
-    const refused = await pay()
-    // The earlier payment of 0.025 USDC needs only the 0.015 that its bridge of 0.01 does not deliver.
-    earlier('25000')
-    const paid = await pay()
-    // The bridge of this same request funds it, as on a rerun after a timeout.
-    earlier(
-      '1000000',
-      Crypto.createHash('sha256')
-        .update(JSON.stringify(['GET', server.url('/x402'), '[]']))
-        .digest('hex'),
-    )
-    const rerun = await pay()
-
-    expect(failure(refused)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
-    expect(paid.exitCode, paid.stderr).toBe(0)
-    expect(rerun.exitCode, rerun.stderr).toBe(0)
-    // The payment spent that bridge's USDC, so a later run of the request bridges anew.
-    expect(Fs.existsSync(attempt)).toBe(false)
-  })
-
   test('pays from the USDC that the remote payer holds, with no bridge, once earlier bridges settle', async () => {
     // An earlier attempt to the payer that never started holds none of its USDC.
     const keys = await Cli.run(['wallet', 'keys', 'list'], { home })
@@ -229,6 +168,86 @@ describe('request --funding auto', () => {
 })
 
 describe('funding', () => {
+  test('an earlier bridge that can still deliver blocks a payment only when the USDC cannot cover both', async () => {
+    const home = Env.home()
+    const privateKey = generatePrivateKey()
+    const payer = privateKeyToAccount(privateKey).address
+    await Chain.fund(payer)
+    const first = await Cli.run(
+      ['request', '--funding', 'auto', '--private-key', privateKey, server.url('/evm')],
+      {
+        env: { TEMPO_DEV_CHAINS: withoutStargate() },
+        home,
+      },
+    )
+    expect(first.exitCode, first.stderr).toBe(0)
+    await Evm.mint({ amount: 30_000n, to: payer })
+    const operations = Path.join(home, 'id', 'funding', 'operations')
+    const { id } = Fs.readdirSync(operations)
+      .filter((entry) => entry.endsWith('.json'))
+      .map((entry) => JSON.parse(Fs.readFileSync(Path.join(operations, entry), 'utf8')).operation)
+      .find((operation) => operation.route === 'relay')
+    const attempt = Path.join(
+      home,
+      'id',
+      'funding',
+      'attempts',
+      `${Crypto.createHash('sha256').update(id).digest('hex')}.json`,
+    )
+    const earlier = (amount: string, fingerprint = 'f') =>
+      Fs.writeFileSync(
+        attempt,
+        JSON.stringify({
+          attemptId: id,
+          createdAt: Math.floor(Date.now() / 1000),
+          destination: { chainId: Evm.chainId, name: 'base' },
+          fingerprint,
+          payer,
+          requirement: { amount, asset: Evm.usdc.address, network: `eip155:${Evm.chainId}` },
+          source: payer,
+          tempoChainId: 1337,
+          url: 'https://example.com',
+        }),
+      )
+    const chains = JSON.parse(Env.stack()!.TEMPO_DEV_CHAINS!)
+    delete chains.tempo['1337'].relay
+    delete chains.tempo['1337'].stargate
+    const pay = () =>
+      Cli.run(['request', '--funding', 'auto', '--private-key', privateKey, server.url('/x402')], {
+        env: { TEMPO_DEV_CHAINS: JSON.stringify(chains), TEMPO_RELAY_URL: 'http://127.0.0.1:9' },
+        home,
+      })
+
+    // A completed bridge reserves the full 0.025 USDC, even when Relay is unreachable.
+    earlier('25000')
+    const completed = await pay()
+    expect(failure(completed)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+
+    // Restore the state before local delivery confirmation, with the same quote and reference.
+    const digest = Crypto.createHash('sha256').update(id).digest('hex')
+    Fs.unlinkSync(Path.join(operations, `${digest}.completed`))
+    // The payer holds 0.03 USDC, less than the 1 USDC that the earlier payment needs.
+    earlier('1000000')
+    const refused = await pay()
+    // The earlier payment of 0.025 USDC needs only the 0.015 that its bridge of 0.01 does not deliver.
+    earlier('25000')
+    const paid = await pay()
+    // The bridge of this same request funds it, as on a rerun after a timeout.
+    earlier(
+      '1000000',
+      Crypto.createHash('sha256')
+        .update(JSON.stringify(['GET', server.url('/x402'), '[]']))
+        .digest('hex'),
+    )
+    const rerun = await pay()
+
+    expect(failure(refused)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    expect(paid.exitCode, paid.stderr).toBe(0)
+    expect(rerun.exitCode, rerun.stderr).toBe(0)
+    // The payment spent that bridge's USDC, so a later run of the request bridges anew.
+    expect(Fs.existsSync(attempt)).toBe(false)
+  })
+
   test('funding list reports no operations on a new machine', async () => {
     const run = await Cli.run(['wallet', 'funding'], { home: Env.home() })
 
