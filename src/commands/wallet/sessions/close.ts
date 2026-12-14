@@ -113,6 +113,8 @@ export default Cli.command({
       { yes: c.options.yes },
     )
     const signer = await Context.signer(context, { create: false })
+    // A session's channel signs with an access key, which an unsecured wallet holds none of.
+    if (signer.wallet) throw Errors.notAuthenticated()
     const accounts = await context.accounts()
     const viem = (accounts as unknown as { viem: (overrides?: unknown) => Record<string, unknown> })
       .viem

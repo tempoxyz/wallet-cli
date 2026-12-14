@@ -150,7 +150,10 @@ export default Cli.command({
     const label = `${Tokens.format(amount, token.decimals)} ${token.symbol ?? token.address}`
 
     if (c.options.dryRun) {
-      const from = (await Context.holder(context)).account.toLowerCase() as `0x${string}`
+      // A preview signs nothing, so it creates no wallet.
+      const from = (
+        await Context.holder(context, { create: false })
+      ).account.toLowerCase() as `0x${string}`
       const preview = await Transfer.preview(context.network, { ...options, from })
       return c.ok(
         {

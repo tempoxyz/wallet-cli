@@ -29,7 +29,7 @@ export default Cli.command({
           network: context.network.name,
           owners: [{ address: wallet.key.address, type: 'secp256k1' }],
           realm: Wallet.name,
-          signer: wallet.key.address,
+          signer: 'secp256k1',
           threshold: 1,
         },
         {

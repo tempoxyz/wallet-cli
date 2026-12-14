@@ -13,6 +13,7 @@ import * as Config from './Config.ts'
 import type * as Context from './Context.ts'
 import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
+import * as Network from './Network.ts'
 import * as Process from './Process.ts'
 import * as Rpc from './Rpc.ts'
 import * as Sessions from './Sessions.ts'
@@ -255,8 +256,11 @@ async function checkIdentity(context: Context.Context): Promise<Finding[]> {
   if (wallet)
     return [
       {
-        cta: { command: 'login', description: 'Secure the wallet with a passkey' },
-        message: `No user is logged in. The unsecured wallet ${wallet.address} signs with a key that lives only on this machine, and is backed up in ${Wallet.backup(context.env)}. Run \`tempo wallet login\` to secure it with a passkey.`,
+        cta: {
+          command: Network.command(context.network, 'login'),
+          description: 'Secure the wallet with a passkey',
+        },
+        message: `No user is logged in on ${context.network.name}. The unsecured wallet ${wallet.address} signs with a key that lives only on this machine, and is backed up in ${Wallet.backup(context.env)}. Run \`tempo wallet ${Network.command(context.network, 'login')}\` to secure it with a passkey.`,
         name: 'session',
         status: 'warn',
       },

@@ -26,7 +26,8 @@ const scale = 10_000n
  */
 export async function plan(context: Context.Context, options: plan.Options) {
   const { network } = context
-  const signer = await Context.signer(context)
+  // A preview signs nothing, so it creates no wallet.
+  const signer = await Context.signer(context, { create: !options.dryRun })
   if (
     !Number.isSafeInteger(options.slippageBps) ||
     options.slippageBps < 0 ||

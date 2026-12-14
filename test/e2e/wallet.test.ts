@@ -50,7 +50,7 @@ describe('unsecured wallet', () => {
       configurable: true,
       owners: [{ address: whoami.json.key.address, type: 'secp256k1' }],
       realm: 'unsecured',
-      signer: whoami.json.key.address,
+      signer: 'secp256k1',
       threshold: 1,
     })
   })
@@ -65,6 +65,58 @@ describe('unsecured wallet', () => {
     ])
 
     for (const run of runs) expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    expect(Fs.existsSync(Path.join(home, 'id', 'wallets.json'))).toBe(false)
+  })
+
+  test('previews sign nothing, so they create no wallet', async () => {
+    const home = Env.home()
+    const runs = await Promise.all([
+      Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--dry-run'], { home }),
+      Cli.run(['wallet', 'swap', '1', 'pathUSD', 'alphaUSD', '--dry-run'], { home }),
+    ])
+
+    for (const run of runs) expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    expect(Fs.existsSync(Path.join(home, 'id', 'wallets.json'))).toBe(false)
+  })
+
+  test('a named access key without a session never falls back to the wallet', async () => {
+    const home = Env.home()
+    const runs = await Promise.all([
+      Cli.run(['wallet', 'address'], { env: { TEMPO_ACCESS_KEY: 'agent' }, home }),
+      Cli.run(['wallet', 'fund', '--key', 'agent'], { home }),
+    ])
+
+    for (const run of runs) expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    expect(Fs.existsSync(Path.join(home, 'id', 'wallets.json'))).toBe(false)
+  })
+
+  test('a session that ended names tempo wallet login, and creates no wallet', async () => {
+    const home = Env.home()
+    // The SDK empties a session whose refresh token Tempo ID refuses, and the login key stays.
+    const file = Path.join(home, 'id', 'store.local.json')
+    Fs.mkdirSync(Path.dirname(file), { mode: 0o700, recursive: true })
+    const login = {
+      account: recipient,
+      address: '0x000000000000000000000000000000000000dEaD',
+      chainId: 1337,
+      createdAt: Date.now(),
+      kind: 'login',
+      limits: [],
+      name: 'laptop',
+    }
+    Fs.writeFileSync(file, JSON.stringify({ 'tempo-wallet:keys': { value: [login] } }), {
+      mode: 0o600,
+    })
+    const runs = await Promise.all([
+      Cli.run(['wallet', 'address'], { home }),
+      Cli.run(['wallet', 'receive', '1'], { home }),
+    ])
+
+    for (const run of runs)
+      expect(run.json).toMatchObject({
+        code: 'E_NOT_AUTHENTICATED',
+        message: 'The session ended. Run `tempo wallet login` to log in.',
+      })
     expect(Fs.existsSync(Path.join(home, 'id', 'wallets.json'))).toBe(false)
   })
 
@@ -96,7 +148,8 @@ describe('unsecured wallet', () => {
       (check) => check.name === 'session',
     )
 
-    expect(session).toMatchObject({ cta: 'tempo wallet login', status: 'warn' })
+    expect(session).toMatchObject({ cta: 'tempo wallet login --network local', status: 'warn' })
+    expect(session?.message).toContain('No user is logged in on local.')
     expect(session?.message).toContain(created.address)
     expect(session?.message).toContain(Path.join(home, 'id', 'wallets.json'))
   })

@@ -93,8 +93,8 @@ export async function session(context: Context) {
  * of the unsecured wallet, which the first call creates. `wallet` is the unsecured wallet, absent
  * with a session.
  *
- * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` only when `create` is `false` and no
- *   wallet exists.
+ * @throws {Errors.CliError} The errors of {@link optional}, and `E_NOT_AUTHENTICATED` when
+ *   `create` is `false` and no wallet exists.
  */
 export async function holder(context: Context, options: { create?: boolean } = {}) {
   const current = await optional(context)
@@ -116,16 +116,31 @@ export async function unsecured(context: Context, options: { create?: boolean } 
   const wallet = await Wallet.ensure(store, settings)
   if (wallet.created)
     Process.progress(
-      `Created the unsecured wallet ${wallet.address}. Its key lives only on this machine: run \`tempo wallet login\` to secure it with a passkey.`,
+      `Created the unsecured wallet ${wallet.address}. Its key lives only on this machine: run \`tempo wallet ${Network.command(context.network, 'login')}\` to secure it with a passkey.`,
     )
   return wallet
 }
 
-/** Returns the session, or `undefined` when no user is logged in. */
-async function optional(context: Context) {
-  return session(context).catch((error: unknown) => {
-    if (error instanceof Errors.CliError && error.code === 'E_NOT_AUTHENTICATED') return undefined
-    throw error
+/**
+ * Returns the session, or `undefined` when no user is logged in on the network, so the unsecured
+ * wallet acts. A session that ended keeps its login key in the store, and a named access key needs
+ * the session that holds it, so neither falls back to the wallet.
+ *
+ * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED`, for a session that ended, or without a
+ *   session for `--key` or `TEMPO_ACCESS_KEY`. The errors of {@link session} otherwise.
+ */
+export async function optional(context: Context) {
+  if (context.keyName) return session(context)
+  // Without a store file, no session exists, so the SDK does not load.
+  if (!Fs.existsSync(TempoId.storePath(context.network, context.env))) return undefined
+  return session(context).catch(async (error: unknown) => {
+    if (!(error instanceof Errors.CliError) || error.code !== 'E_NOT_AUTHENTICATED') throw error
+    // The SDK empties a session that ended, such as for a revoked refresh token. Only `logout`
+    // removes the login key.
+    const accounts = await context.accounts()
+    if (await Keys.login(accounts.config.store as Parameters<typeof Keys.login>[0]))
+      throw Errors.notAuthenticated('The session ended.')
+    return undefined
   })
 }
 
@@ -145,8 +160,9 @@ export function account(current: Session) {
  * absent for the session's own access key. Without a session, it is the unsecured wallet's owner
  * key, which the call creates unless `create` is `false`.
  *
- * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` without a session and a wallet, `E_NOT_FOUND` for an
- *   unknown name, and `E_USAGE` for an access key whose private key an agent elsewhere holds.
+ * @throws {Errors.CliError} With `E_NOT_AUTHENTICATED` without a session and a wallet, the errors of
+ *   {@link optional}, `E_NOT_FOUND` for an unknown name, and `E_USAGE` for an access key whose
+ *   private key an agent elsewhere holds.
  */
 export async function signer(
   context: Context,
@@ -154,7 +170,7 @@ export async function signer(
 ): Promise<Signer> {
   const name = context.keyName
   // Without a session and a named access key, the unsecured wallet's owner key signs.
-  const current = name ? await session(context) : await optional(context)
+  const current = await optional(context)
   if (!current) {
     const wallet = await unsecured(context, options)
     if (!wallet) throw Errors.notAuthenticated()
