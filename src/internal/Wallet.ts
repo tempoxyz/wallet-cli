@@ -8,9 +8,10 @@
  * owns the account, so the CLI never signs as its owner again.
  *
  * The network's store holds the wallet. Losing the key strands what the account holds, so
- * `id/wallets.json` keeps a write-once backup: the CLI writes it before the store, adds each new
- * wallet and each claim, and never rewrites or removes one. A load restores a wallet that the store
- * lost. Output names only the wallet's address, never its key.
+ * `id/wallets.json` keeps a backup: the CLI writes it before the store, and adds each new wallet
+ * and each claim. It removes a wallet's key only once the login key of the claimed account holds
+ * it, and never removes a wallet. A load restores a wallet that the store lost. Output names only
+ * the wallet's address, never its key.
  * @module
  */
 import * as Fs from 'node:fs'
@@ -43,12 +44,12 @@ type Entry = {
 
 /**
  * The wallets of a backup, by the lowercase address of their account, and the claimed ones with
- * the time of their claim.
+ * the time of their claim. A claimed wallet whose login key holds its key keeps no private key.
  */
 type Backup = {
   claimed: Record<string, number>
   version: 1
-  wallets: Record<string, Entry>
+  wallets: Record<string, Entry | Omit<Entry, 'privateKey'>>
 }
 
 /** The part of a store that the unsecured wallet uses. */
@@ -95,11 +96,7 @@ export async function load(store: Store, options: load.Options): Promise<Wallet 
   if (stored && stored.chainId === options.chainId && !saved.claimed[stored.account.toLowerCase()])
     return wallet(stored)
 
-  const restored = Object.values(saved.wallets)
-    .filter(
-      (entry) => entry.chainId === options.chainId && !saved.claimed[entry.account.toLowerCase()],
-    )
-    .sort((a, b) => b.createdAt - a.createdAt)[0]
+  const restored = latest(saved, options)
   if (!restored) return undefined
   await store.setItem(item, restored)
   return wallet(restored)
@@ -126,38 +123,47 @@ export async function ensure(
   const loaded = await load(store, options)
   if (loaded) return { ...loaded, created: false }
 
+  const [{ generatePrivateKey }, { Hex }] = await Promise.all([
+    import('viem/accounts'),
+    import('ox'),
+  ])
+  const privateKey = generatePrivateKey()
+  const salt = Hex.random(32)
+  const created: Entry = {
+    account: await address(privateKey, salt),
+    chainId: options.chainId,
+    createdAt: Date.now(),
+    privateKey,
+    salt,
+  }
+
+  // The lock holds only synchronous reads and writes, so no call of this process waits on it while
+  // another awaits under it.
   const file = backup(options.env)
   const release = Lock.acquire(`${file}.lock`, { timeout: 10_000 })
-  try {
-    // Another process may have created the wallet while this one waited.
-    const raced = await load(store, options)
-    if (raced) return { ...raced, created: false }
-
-    const [{ generatePrivateKey }, { Hex }] = await Promise.all([
-      import('viem/accounts'),
-      import('ox'),
-    ])
-    const privateKey = generatePrivateKey()
-    const salt = Hex.random(32)
-    const entry: Entry = {
-      account: await address(privateKey, salt),
-      chainId: options.chainId,
-      createdAt: Date.now(),
-      privateKey,
-      salt,
+  const entry = (() => {
+    try {
+      const saved = read(file)
+      // Another process may have created the wallet while this one waited.
+      const raced = latest(saved, options)
+      if (raced) return raced
+      write(file, {
+        ...saved,
+        wallets: { ...saved.wallets, [created.account.toLowerCase()]: created },
+      })
+      return created
+    } finally {
+      release()
     }
-    const saved = read(file)
-    write(file, { ...saved, wallets: { ...saved.wallets, [entry.account.toLowerCase()]: entry } })
-    await store.setItem(item, entry)
-    return { ...(await wallet(entry)), created: true }
-  } finally {
-    release()
-  }
+  })()
+  await store.setItem(item, entry)
+  return { ...(await wallet(entry)), created: entry === created }
 }
 
 /**
- * Records the claim of the wallet `options.account`: the backup keeps its key, and marks it
- * claimed, and the store drops it, so no command signs as its owner again.
+ * Records the claim of the wallet `options.account` once Tempo ID accepts it: the backup marks it
+ * claimed, and keeps its key until {@link secured}. The store drops it, so no command signs as its
+ * owner again.
  *
  * @throws {Errors.CliError} With `E_RUNTIME`, for a backup that is no valid JSON table.
  */
@@ -181,6 +187,32 @@ export declare namespace claimed {
     /** The address of the claimed account. */
     account: `0x${string}`
     env: NodeJS.ProcessEnv
+  }
+}
+
+/**
+ * Removes the key of the claimed wallet `options.account` from the backup, once the login key of
+ * the claimed account holds it. The key is an access key of the account then, so `logout` and
+ * `keys revoke --local` leave no copy of it on this machine.
+ *
+ * @throws {Errors.CliError} With `E_RUNTIME`, for a backup that is no valid JSON table.
+ */
+export function secured(options: claimed.Options) {
+  const file = backup(options.env)
+  const key = options.account.toLowerCase()
+  const release = Lock.acquire(`${file}.lock`, { timeout: 10_000 })
+  try {
+    const saved = read(file)
+    const entry = saved.wallets[key]
+    if (!entry || !('privateKey' in entry)) return
+    const { privateKey: _privateKey, ...kept } = entry
+    write(file, {
+      ...saved,
+      claimed: { ...saved.claimed, [key]: saved.claimed[key] ?? Date.now() },
+      wallets: { ...saved.wallets, [key]: kept },
+    })
+  } finally {
+    release()
   }
 }
 
@@ -209,6 +241,18 @@ async function address(privateKey: `0x${string}`, salt: `0x${string}`) {
     salt,
     threshold: 1,
   }).address
+}
+
+/** Returns the newest unclaimed wallet of `options.chainId` in `saved`, or `undefined`. */
+function latest(saved: Backup, options: { chainId: number }) {
+  return Object.values(saved.wallets)
+    .filter(
+      (entry): entry is Entry =>
+        entry.chainId === options.chainId &&
+        !saved.claimed[entry.account.toLowerCase()] &&
+        'privateKey' in entry,
+    )
+    .sort((a, b) => b.createdAt - a.createdAt)[0]
 }
 
 /** Returns the entry of a store item, or `undefined` for a missing or foreign value. */

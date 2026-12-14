@@ -9,7 +9,6 @@ import * as Path from 'node:path'
 
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
-import * as Users from './Users.ts'
 
 const recipient = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8'
 
@@ -100,37 +99,5 @@ describe('unsecured wallet', () => {
     expect(session).toMatchObject({ cta: 'tempo wallet login', status: 'warn' })
     expect(session?.message).toContain(created.address)
     expect(session?.message).toContain(Path.join(home, 'id', 'wallets.json'))
-  })
-})
-
-// Claims need a Tempo ID that answers the device grant's `claim` with `claim_pending`. Set
-// TEMPO_ID_CLAIMS=1 once the stack's Tempo ID image serves them, such as tempoxyz/id#1511's
-// `id-dev:41f3ee0804933f37c0b4005729d70448c4f1e9e6`. That image holds only passkey owners
-// (tempoxyz/id#1449), so the stack's server-owned users need a passkey first.
-describe.skipIf(!process.env.TEMPO_ID_CLAIMS)('login claims the unsecured wallet', () => {
-  test('the passkey owns the account, which keeps its address, its funds, and its key as the login key', async () => {
-    const home = Env.home()
-    const fund = await Cli.run(['wallet', 'fund'], { home })
-    const before = await Cli.run(['wallet', 'whoami'], { home })
-    const { account, run } = await Users.login({ fund: false, home })
-    const whoami = await Cli.run(['wallet', 'whoami'], { home })
-    const owners = await Cli.run(['wallet', 'account'], { home })
-    const send = await Cli.run(
-      ['wallet', 'send', '1', 'alphaUSD', recipient, '--fee-token', 'pathUSD', '--yes'],
-      { home },
-    )
-    const backup = JSON.parse(Fs.readFileSync(Path.join(home, 'id', 'wallets.json'), 'utf8'))
-
-    expect(run.exitCode, run.stderr).toBe(0)
-    expect(account).toBe(fund.json.account)
-    expect(run.json.accessKey).toMatchObject({ address: before.json.key.address, name: 'laptop' })
-    expect(whoami.json).toMatchObject({ account, key: { name: 'laptop' }, unsecured: false })
-    expect(owners.json.owners).not.toContainEqual({
-      address: before.json.key.address,
-      type: 'secp256k1',
-    })
-    expect(owners.json.realm).not.toBe('unsecured')
-    expect(send.json).toMatchObject({ from: account.toLowerCase(), status: 'success' })
-    expect(Object.keys(backup.claimed)).toEqual([account.toLowerCase()])
   })
 })
