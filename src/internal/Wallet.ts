@@ -218,19 +218,20 @@ export function secured(options: claimed.Options) {
 
 /**
  * Returns a Tempo client of `network` whose account signs as the wallet's owner. Its first
- * transaction registers the account.
+ * transaction registers the account. With `options.submission`, the client records the synchronous
+ * send of one idempotent transfer, as the session's client does.
  */
-export async function client(network: Network.Network, value: Wallet) {
-  const [{ http }, { createClient }, base] = await Promise.all([
-    import('viem'),
+export async function client(
+  network: Network.Network,
+  value: Wallet,
+  options: { submission?: Rpc.Submission | undefined } = {},
+) {
+  const [{ createClient }, base, transport] = await Promise.all([
     import('viem/tempo'),
     Rpc.client(network),
+    Rpc.transport(network, options),
   ])
-  return createClient({
-    account: value.account,
-    chain: base.chain,
-    transport: http(network.rpcUrl),
-  })
+  return createClient({ account: value.account, chain: base.chain, transport })
 }
 
 /** Returns the address that the owner key `privateKey` and `salt` derive. */

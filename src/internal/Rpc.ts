@@ -30,6 +30,40 @@ export async function client(network: Network.Network): Promise<import('viem').C
   return createClient({ chain, transport: http(network.rpcUrl, { batch: true }) })
 }
 
+/** The synchronous submission of one idempotent send, before polling. */
+export type Submission = { error?: unknown; sent: boolean }
+
+/**
+ * Returns the HTTP transport of `network`'s node. With `options.submission`, it sets `sent`
+ * before each `eth_sendRawTransactionSync`, and keeps its error, since Viem can turn an accepted
+ * send into a receipt poll. A failed send whose `sent` is set may have landed.
+ */
+export async function transport(
+  network: Network.Network,
+  options: { submission?: Submission | undefined } = {},
+): Promise<import('viem').Transport> {
+  const { http } = await import('viem')
+  const base = http(network.rpcUrl)
+  const { submission } = options
+  if (!submission) return base
+  return (parameters) => {
+    const rpc = base(parameters)
+    return {
+      ...rpc,
+      async request(request, options) {
+        if (request.method !== 'eth_sendRawTransactionSync') return rpc.request(request, options)
+        submission.sent = true
+        try {
+          return await rpc.request(request, options)
+        } catch (error) {
+          submission.error = error
+          throw error
+        }
+      },
+    }
+  }
+}
+
 /**
  * Reads the chain ID that the node at `url` serves, and its latest block's timestamp in seconds,
  * in one batch, with no retry. Returns `undefined` when the node does not answer within `timeout`

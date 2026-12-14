@@ -69,7 +69,11 @@ export async function client(
   signer: Awaited<ReturnType<typeof Context.signer>>,
 ) {
   // An unsecured wallet's owner key signs for its account, with no access key and no limit.
-  if (signer.wallet) return (await Wallet.client(context.network, signer.wallet)) as never
+  // Its client records the send as the session's does, so a failed send keeps its idempotency record.
+  if (signer.wallet)
+    return (await Wallet.client(context.network, signer.wallet, {
+      submission: context.submission,
+    })) as never
   const accounts = await context.accounts()
   return accounts.viem({
     ...(signer.fixed ? { session: signer.fixed } : {}),

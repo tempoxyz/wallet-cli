@@ -23,6 +23,64 @@ async function balance(home: string, token: string) {
   return run.json.balances[0].amount as string
 }
 
+/**
+ * Sends with an idempotency key through an RPC proxy that drops the traffic after the send, and
+ * checks that the CLI keeps the claim of the key, so a retry sends nothing.
+ */
+async function unconfirmed(home: string) {
+  const args = [
+    'wallet',
+    'send',
+    '0.25',
+    'pathUSD',
+    recipient,
+    '--idempotency-key',
+    'invoice',
+    '--yes',
+  ]
+  // The real node receives the transaction. Drop confirmation traffic after the send.
+  const rpc = Env.stack()!.TEMPO_RPC_URL!
+  let submitted = false
+  const proxy = Http.createServer(async (request, response) => {
+    const body = await new Response(Readable.toWeb(request) as ReadableStream).json()
+    if (submitted) {
+      response.destroy()
+      return
+    }
+    const sending = body.method === 'eth_sendRawTransactionSync'
+    if (sending) body.params[1] = 1
+    const answer = await fetch(rpc, {
+      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    })
+    const reply = await answer.json()
+    if (sending && (reply.result || reply.error?.code === 4)) {
+      submitted = true
+      if (reply.result) {
+        response.destroy()
+        return
+      }
+    }
+    response.writeHead(answer.status, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(reply))
+  })
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  try {
+    const { port } = proxy.address() as AddressInfo
+    const failed = await Cli.run(args, {
+      env: { TEMPO_RPC_URL: `http://127.0.0.1:${port}` },
+      home,
+    })
+    expect(submitted, failed.stdout).toBe(true)
+    expect(failed.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    const retry = await Cli.run(args, { home })
+    expect(retry.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+  } finally {
+    proxy.close()
+  }
+}
+
 describe('send input', () => {
   test.each([
     ['0.00', recipient, 'The amount is zero.'],
@@ -49,57 +107,13 @@ describe('send input', () => {
   test('keeps a claim when the signing client cannot confirm the transfer', async () => {
     const home = Env.home()
     await Users.localAccount(home)
-    const args = [
-      'wallet',
-      'send',
-      '0.25',
-      'pathUSD',
-      recipient,
-      '--idempotency-key',
-      'invoice',
-      '--yes',
-    ]
-    // The real node receives the transaction. Drop confirmation traffic after the send.
-    const rpc = Env.stack()!.TEMPO_RPC_URL!
-    let submitted = false
-    const proxy = Http.createServer(async (request, response) => {
-      const body = await new Response(Readable.toWeb(request) as ReadableStream).json()
-      if (submitted) {
-        response.destroy()
-        return
-      }
-      const sending = body.method === 'eth_sendRawTransactionSync'
-      if (sending) body.params[1] = 1
-      const answer = await fetch(rpc, {
-        body: JSON.stringify(body),
-        headers: { 'content-type': 'application/json' },
-        method: 'POST',
-      })
-      const reply = await answer.json()
-      if (sending && (reply.result || reply.error?.code === 4)) {
-        submitted = true
-        if (reply.result) {
-          response.destroy()
-          return
-        }
-      }
-      response.writeHead(answer.status, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(reply))
-    })
-    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
-    try {
-      const { port } = proxy.address() as AddressInfo
-      const failed = await Cli.run(args, {
-        env: { TEMPO_RPC_URL: `http://127.0.0.1:${port}` },
-        home,
-      })
-      expect(submitted, failed.stdout).toBe(true)
-      expect(failed.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
-      const retry = await Cli.run(args, { home })
-      expect(retry.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
-    } finally {
-      proxy.close()
-    }
+    await unconfirmed(home)
+  })
+
+  test("keeps a claim when the unsecured wallet's client cannot confirm the transfer", async () => {
+    const home = Env.home()
+    await Cli.run(['wallet', 'fund'], { home })
+    await unconfirmed(home)
   })
 })
 

@@ -9,6 +9,7 @@ import * as Path from 'node:path'
 
 import * as Config from './Config.ts'
 import type * as Network from './Network.ts'
+import * as Rpc from './Rpc.ts'
 
 /** The device app that the CLI signs in as. `TEMPO_CLIENT_ID` replaces it, such as for a test app. */
 export const clientId = 'tempo-cli'
@@ -28,14 +29,21 @@ export function storePath(
  */
 export async function create(options: create.Options) {
   const { network } = options
-  const [{ Accounts, Store }, { device, local, viem }, { mpp }, { http, defineChain }, chains] =
-    await Promise.all([
-      import('accounts/lite'),
-      import('accounts/plugins'),
-      import('accounts/mpp'),
-      import('viem'),
-      import('viem/tempo/chains'),
-    ])
+  const [
+    { Accounts, Store },
+    { device, local, viem },
+    { mpp },
+    { defineChain },
+    chains,
+    transport,
+  ] = await Promise.all([
+    import('accounts/lite'),
+    import('accounts/plugins'),
+    import('accounts/mpp'),
+    import('viem'),
+    import('viem/tempo/chains'),
+    Rpc.transport(network, { submission: options.submission }),
+  ])
 
   const base =
     network.chainId === chains.tempo.id
@@ -49,26 +57,6 @@ export async function create(options: create.Options) {
     rpcUrls: { default: { http: [network.rpcUrl] } },
   })
 
-  const transport = http(network.rpcUrl)
-  const { submission } = options
-  // Viem can turn an accepted send into a receipt poll. Observe the RPC before it does.
-  const tracked: import('viem').Transport = (parameters) => {
-    const rpc = transport(parameters)
-    return {
-      ...rpc,
-      async request(request, options) {
-        if (request.method !== 'eth_sendRawTransactionSync') return rpc.request(request, options)
-        if (submission) submission.sent = true
-        try {
-          return await rpc.request(request, options)
-        } catch (error) {
-          if (submission) submission.error = error
-          throw error
-        }
-      },
-    }
-  }
-
   return Accounts.create({
     chain: network.chainId,
     clientId: options.env?.TEMPO_CLIENT_ID ?? process.env.TEMPO_CLIENT_ID ?? clientId,
@@ -76,7 +64,7 @@ export async function create(options: create.Options) {
     plugins: [
       device({ onCode: (code) => options.onCode?.(code) }),
       local(),
-      viem({ chain, transport: submission ? tracked : transport }),
+      viem({ chain, transport }),
       mpp({ clientId: 'tempo-cli', ...options.mpp }),
     ],
     store: options.store ?? Store.file(storePath(network, options.env)),
@@ -99,7 +87,7 @@ export declare namespace create {
     /** The store. Defaults to the network's file. */
     store?: import('accounts/lite').Store.Store | undefined
     /** The synchronous submission of one idempotent send, before polling. */
-    submission?: { error?: unknown; sent: boolean } | undefined
+    submission?: Rpc.Submission | undefined
   }
 
   /** A device code that the user approves on Tempo ID's device page. */
