@@ -506,6 +506,27 @@ describe('request', () => {
     })
   })
 
+  test('pays the charge of an offer that also holds a session from the unsecured wallet', async () => {
+    const home = Env.home()
+    await Cli.run(['wallet', 'fund'], { home })
+    const run = await Cli.run(['request', '--max-spend', '1', server.url('/choice')], { home })
+
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.json).toEqual({ paid: 'the charge' })
+  })
+
+  test('pays a charge from the unsecured wallet once when the merchant answers with it again', async () => {
+    const home = Env.home()
+    await Cli.run(['wallet', 'fund'], { home })
+    const before = server.again
+    const run = await Cli.run(['request', '--max-spend', '1', server.url('/charge/again')], {
+      home,
+    })
+
+    expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
+    expect(server.again - before).toBe(1)
+  })
+
   test('refuses a session from the unsecured wallet, and names tempo wallet login', async () => {
     const home = Env.home()
     await Cli.run(['wallet', 'fund'], { home })

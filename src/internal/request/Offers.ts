@@ -134,7 +134,8 @@ export function suggestedDeposit(offer: Offer) {
 
 /**
  * Selects the offer to pay: the one of `intent` on `chainId`, in `token` when it is set. `auto`
- * prefers a session, then a charge, then a subscription. Only offers in an `allowed` token qualify.
+ * prefers a session, then a charge, then a subscription. When `sessions` is `false`, it takes a
+ * session last. Only offers in an `allowed` token qualify.
  *
  * @throws {Errors.CliError} With `E_PAYMENT`, when the response offers only other methods, or no
  *   Tempo offer matches. With `E_LIMIT_EXCEEDED`, when the matching offers ask only for tokens
@@ -148,6 +149,8 @@ export function select(
     chainId: number
     intent: 'auto' | Intent
     network: string
+    /** Whether the payer can pay a session. Defaults to `true`. */
+    sessions?: boolean | undefined
     token?: `0x${string}` | undefined
   },
 ): Offer {
@@ -169,7 +172,11 @@ export function select(
       (!options.token || token(offer) === options.token.toLowerCase()),
   )
   const order: readonly Intent[] =
-    options.intent === 'auto' ? ['session', 'charge', 'subscription'] : [options.intent]
+    options.intent !== 'auto'
+      ? [options.intent]
+      : options.sessions === false
+        ? ['charge', 'subscription', 'session']
+        : ['session', 'charge', 'subscription']
   // The spending cap counts USD, so an offer in another currency would escape it.
   const allowed = new Set(options.allowed.map((address) => address.toLowerCase()))
   const capped = candidates.filter((offer) => allowed.has(token(offer)))

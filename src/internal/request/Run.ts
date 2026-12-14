@@ -182,6 +182,20 @@ export async function execute(options: execute.Options) {
       ? (await Tokens.resolve(network, flags.paymentToken)).address
       : undefined
   const listed = await Tokens.list(network.chainId)
+  const privateKey = flags.privateKey
+    ? { source: 'flag' as const, value: flags.privateKey }
+    : env.TEMPO_PRIVATE_KEY
+      ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
+      : undefined
+  // Without a login, the unsecured wallet pays, which opens no channel. A session that ended fails
+  // at the payer.
+  const sessions =
+    flags.paymentIntent !== 'auto' ||
+    Boolean(privateKey) ||
+    (await Context.optional(context).then(
+      (current) => Boolean(current),
+      () => true,
+    ))
   const offer = Offers.select(offers, {
     allowed: listed
       .filter((entry) => entry.currency === 'USD' || entry.symbol === 'MACH')
@@ -189,6 +203,7 @@ export async function execute(options: execute.Options) {
     chainId: network.chainId,
     intent: flags.paymentIntent,
     network: network.name,
+    sessions,
     token,
   })
   selected = offer
@@ -196,11 +211,6 @@ export async function execute(options: execute.Options) {
   const capRaw = Tokens.parse(cap.value)
   const amount = Offers.amount(offer)
   const origin = new URL(url).origin
-  const privateKey = flags.privateKey
-    ? { source: 'flag' as const, value: flags.privateKey }
-    : env.TEMPO_PRIVATE_KEY
-      ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
-      : undefined
 
   replay = first
 

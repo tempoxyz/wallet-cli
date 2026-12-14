@@ -29,6 +29,8 @@ export type Server = {
   other: (path: string) => string
   /** The payee, which receives each payment. */
   payee: `0x${string}`
+  /** Number of credentials that the charge that answers again received. */
+  readonly again: number
   /** Number of credentials that the repeated charge received. */
   readonly repeated: number
   /** Number of requests to the session endpoints that fail after payment. */
@@ -175,6 +177,7 @@ export async function start(): Promise<Server> {
     secretKey: crypto.randomUUID(),
   })
 
+  let again = 0
   let repeated = 0
   let sessionAttempts = 0
   async function handle(request: Request): Promise<Response> {
@@ -252,6 +255,37 @@ export async function start(): Promise<Server> {
         return result.status === 402
           ? result.challenge
           : new Response('Unexpected', { status: 500 })
+      }
+      // The same charge again after each credential, even after the first payment.
+      case '/charge/again': {
+        if (request.headers.has('authorization')) again++
+        const result = await payment.tempo.charge({ amount: '0.01', description: 'Again' })(request)
+        if (result.status === 402) return result.challenge
+        const next = await payment.tempo.charge({ amount: '0.01', description: 'Again' })(
+          new Request(request.url),
+        )
+        return next.status === 402 ? next.challenge : new Response(null, { status: 500 })
+      }
+      // A session, then a charge, which a payer that opens no channel pays.
+      case '/choice': {
+        const charge = await payment.tempo.charge({ amount: '0.01', description: 'A choice' })(
+          request,
+        )
+        if (charge.status !== 402) return charge.withReceipt(Response.json({ paid: 'the charge' }))
+        const session = await payment.tempo.session({
+          amount: '0.01',
+          suggestedDeposit: '0.05',
+          unitType: 'request',
+        })(new Request(request.url))
+        if (session.status !== 402) return new Response('Unexpected', { status: 500 })
+        const headers = new Headers(charge.challenge.headers)
+        headers.delete('www-authenticate')
+        for (const challenge of [
+          ...Challenge.fromResponseList(session.challenge),
+          ...Challenge.fromResponseList(charge.challenge),
+        ])
+          headers.append('www-authenticate', Challenge.serialize(challenge))
+        return new Response(await charge.challenge.text(), { headers, status: 402 })
       }
       // A fresh charge after each credential, even after the first payment.
       case '/charge/repeat': {
@@ -580,6 +614,9 @@ export async function start(): Promise<Server> {
       ).then(() => undefined),
     origin,
     other: (path) => `${origins.other}${path}`,
+    get again() {
+      return again
+    },
     payee: payee.address,
     get repeated() {
       return repeated

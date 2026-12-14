@@ -156,30 +156,61 @@ export async function charge(
 
 /**
  * Pays the charge `offer` with the owner key of an unsecured wallet, which holds no access key and
- * so no limit: the caller checks the amount against `--max-spend` first.
+ * so no limit: the caller checks the amount against `--max-spend` first. It pays at most once, and
+ * signs nothing once the request's signal aborts, such as at `--timeout`.
  */
 async function unsecured(
   wallet: NonNullable<Payer['wallet']>,
   options: Parameters<typeof charge>[1],
 ) {
   const { Mppx, tempo } = await import('mppx/client')
+  const { signal } = options.init
+  const check = () => signal?.throwIfAborted()
+  const account = wallet.value.account
+  // Whether the owner key signed a payment, which can settle after an abort.
+  let signed = false
+  // mppx checks the signal once, before the credential, so the account checks it at each signature.
+  const checked = {
+    ...account,
+    async sign(...args: Parameters<NonNullable<typeof account.sign>>) {
+      check()
+      const signature = await account.sign!(...args)
+      check()
+      signed = true
+      return signature
+    },
+    async signTransaction(...args: Parameters<typeof account.signTransaction>) {
+      check()
+      const transaction = await account.signTransaction(...args)
+      check()
+      signed = true
+      return transaction
+    },
+  }
+  let selected = false
   const mppx = Mppx.create({
     ...(wallet.fetch ? { fetch: wallet.fetch } : {}),
     methods: [
       tempo.charge({
-        account: wallet.value.account as never,
+        account: checked as never,
         clientId: options.clientId ?? 'tempo-cli',
         expectedChainId: wallet.value.chainId,
         getClient: () => wallet.client as never,
         ...(options.mode ? { mode: options.mode } : {}),
       } as never),
     ],
-    // The CLI selected the offer, so the wallet pays only that one.
-    orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) =>
-      candidates.filter(({ challenge }) => Offers.same(challenge, options.offer)),
+    // A merchant can settle the first credential even if it replies with another 402.
+    orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) => {
+      if (selected) return []
+      selected = true
+      const match = candidates.find(({ challenge }) => Offers.same(challenge, options.offer))
+      return match ? [match] : []
+    },
     polyfill: false,
   } as never) as unknown as { fetch: typeof globalThis.fetch }
   return mppx.fetch(options.url, options.init).catch((error: unknown) => {
+    // Viem wraps the reason of an abort before a signature in its own error.
+    if (signal?.aborted && !signed) throw signal.reason
     throw refusal(error)
   })
 }
