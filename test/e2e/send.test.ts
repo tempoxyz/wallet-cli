@@ -304,9 +304,11 @@ describe('send', () => {
     const sent = runs.find((run) => run.json.idempotentReplay === false)
     expect(sent?.json).toMatchObject({ status: 'success' })
     const other = runs.find((run) => run !== sent)
-    if (other?.json.idempotentReplay)
-      expect(other.json).toEqual({ ...sent?.json, idempotentReplay: true })
-    else expect(other?.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    if (other?.exitCode === 0) {
+      const { idempotentReplay, ...receipt } = other.json
+      expect(idempotentReplay).toMatchInlineSnapshot(`true`)
+      expect({ ...receipt, idempotentReplay: false }).toEqual(sent?.json)
+    } else expect(other?.json.code).toMatchInlineSnapshot(`"E_PAYMENT_OUTCOME_UNKNOWN"`)
     // The fee comes out of alphaUSD too, so the balance drops by a little more than one transfer.
     expect(Number(await balance(home, 'alphaUSD'))).toBeCloseTo(before - 0.5, 2)
   })
