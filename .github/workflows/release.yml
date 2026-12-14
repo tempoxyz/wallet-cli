@@ -86,7 +86,7 @@ jobs:
 
   release:
     needs: [prepare]
-    if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.prepare.result == 'success' && needs.prepare.outputs.changed == 'false'))
+    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.prepare.result == 'success' && needs.prepare.outputs.changed == 'false'))
     runs-on: ubuntu-latest
     environment: release
     permissions:
