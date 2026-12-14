@@ -41,7 +41,7 @@ export function memo(value: string): `0x${string}` {
 /**
  * Returns the address of a recipient.
  *
- * @throws {Errors.CliError} With `E_USAGE`, for a value that is no address, or the zero address.
+ * @throws {Errors.CliError} With `E_USAGE`, for an invalid address, a mixed-case checksum mismatch, or the zero address.
  */
 export async function recipient(value: string) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(value))
@@ -49,7 +49,7 @@ export async function recipient(value: string) {
   if (/^0x0{40}$/.test(value))
     throw Errors.usage('The recipient is the zero address. Pass another address.')
   const { isAddress } = await import('viem')
-  if (!isAddress(value, { strict: true }))
+  if (/[a-f]/.test(value) && /[A-F]/.test(value) && !isAddress(value, { strict: true }))
     throw Errors.usage('The recipient checksum is incorrect. Check the address with the recipient.')
   return value.toLowerCase() as `0x${string}`
 }

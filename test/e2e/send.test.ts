@@ -37,6 +37,15 @@ describe('send input', () => {
     expect(Fs.existsSync(Path.join(home, 'idempotency'))).toBe(false)
   })
 
+  test('accepts uppercase recipient digits without a checksum', async () => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    const to = '0x70997970C51812DC3A010C7D01B50E0D17DC79C8'
+    const run = await Cli.run(['wallet', 'send', '1', 'pathUSD', to, '--dry-run'], { home })
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(JSON.stringify(run.json)).toContain(recipient)
+  })
+
   test('keeps a claim when the signing client cannot confirm the transfer', async () => {
     const home = Env.home()
     await Users.localAccount(home)

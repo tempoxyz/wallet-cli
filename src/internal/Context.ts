@@ -38,8 +38,8 @@ export function from(context: { agent?: boolean; globals?: unknown }, options: f
     env,
     /** The access key name that `--key` or `TEMPO_ACCESS_KEY` selects. */
     keyName: globals.key ?? env.TEMPO_ACCESS_KEY,
-    submission: options.submission,
     network,
+    submission: options.submission,
   }
 }
 

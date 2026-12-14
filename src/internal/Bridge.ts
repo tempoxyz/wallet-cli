@@ -503,10 +503,9 @@ export async function reconcile(env: NodeJS.ProcessEnv, options: reconcile.Optio
     const outcome = await status(found, { env, network, seconds: 10 }).catch(() => undefined)
     // A delivered payment that has not dispatched yet still needs its full balance.
     if (outcome === 'completed') {
-      if (spend) {
-        claimed += BigInt(earlier.requirement.amount)
-        pending ??= earlier.attemptId
-      }
+      if (!spend) throw inFlight(earlier.attemptId)
+      claimed += BigInt(earlier.requirement.amount)
+      pending ??= earlier.attemptId
       continue
     }
     if (outcome === 'refunded') {
@@ -552,7 +551,7 @@ export declare namespace reconcile {
 function inFlight(id: string) {
   return Errors.from(
     'E_PAYMENT_OUTCOME_UNKNOWN',
-    `The bridge of funding operation ${id} can still deliver, so no new bridge started. Run \`tempo wallet funding recover ${id}\`, then send the request again.`,
+    `Funding operation ${id} reserves USDC. Run \`tempo wallet funding recover ${id}\` to check its status before retrying.`,
     { cta: [{ command: `funding recover ${id}`, description: 'Check the bridge' }] },
   )
 }

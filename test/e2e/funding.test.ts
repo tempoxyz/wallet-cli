@@ -181,7 +181,6 @@ describe('funding', () => {
       },
     )
     expect(first.exitCode, first.stderr).toBe(0)
-    await Evm.mint({ amount: 30_000n, to: payer })
     const operations = Path.join(home, 'id', 'funding', 'operations')
     const { id } = Fs.readdirSync(operations)
       .filter((entry) => entry.endsWith('.json'))
@@ -220,8 +219,22 @@ describe('funding', () => {
 
     // A completed bridge reserves the full 0.025 USDC, even when Relay is unreachable.
     earlier('25000')
+    const bridge = await Cli.run(
+      ['request', '--funding', 'auto', '--private-key', privateKey, server.url('/x402')],
+      { env: { TEMPO_DEV_CHAINS: withoutStargate() }, home },
+    )
+    expect(failure(bridge)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    await Evm.mint({ amount: 30_000n, to: payer })
     const completed = await pay()
     expect(failure(completed)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+
+    const release = ['wallet', 'funding', 'recover', id, '--release']
+    const unconfirmed = await Cli.run(release, { home })
+    expect(unconfirmed.json.code).toBe('E_USAGE')
+    expect(Fs.existsSync(attempt)).toBe(true)
+    const released = await Cli.run([...release, '--yes'], { home })
+    expect(released.json.status).toBe('released')
+    expect(Fs.existsSync(attempt)).toBe(false)
 
     // Restore the state before local delivery confirmation, with the same quote and reference.
     const digest = Crypto.createHash('sha256').update(id).digest('hex')
@@ -344,7 +357,7 @@ describe('funding', () => {
       home,
       env,
     })
-    expect(original.json.status).toBe('completed')
+    expect(original.json.status).toBe('balance_checked')
     const id = crypto.randomUUID()
     const hash = Crypto.createHash('sha256').update(id).digest('hex')
     saved.operation.id = id
@@ -386,9 +399,21 @@ describe('funding', () => {
     saved.operation.quote.data.protocol.v2.orderData.output.deadline =
       Math.floor(Date.now() / 1000) - 120
     Fs.writeFileSync(Path.join(operations, hash + '.json'), JSON.stringify(saved))
-    const expired = await Cli.run(['wallet', 'funding', 'recover', id], { home, env })
-    expect(expired.json).toMatchObject({ id, status: 'action_required' })
+    // The route can still report pending while it checks the expired order.
+    await expect
+      .poll(async () => {
+        const expired = await Cli.run(['wallet', 'funding', 'recover', id], { home, env })
+        expect(Fs.existsSync(attempt)).toBe(true)
+        return expired.json
+      })
+      .toMatchObject({ id, status: 'action_required' })
     expect(Fs.existsSync(attempt)).toBe(true)
+    const released = await Cli.run(['wallet', 'funding', 'recover', id, '--release', '--yes'], {
+      home,
+      env,
+    })
+    expect(released.json.status).toBe('released')
+    expect(Fs.existsSync(attempt)).toBe(false)
   })
 
   test('funding recover forgets an abandoned attempt that never started', async () => {

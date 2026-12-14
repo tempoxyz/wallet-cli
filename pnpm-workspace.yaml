@@ -48,3 +48,8 @@ minimumReleaseAgeExclude:
   - incur
   - mppx
   - viem
+
+# Install the pinned Bun executables for each cross-compilation target.
+supportedArchitectures:
+  cpu: [current, arm64, x64]
+  os: [current, darwin, linux]
