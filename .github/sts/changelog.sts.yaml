@@ -1,5 +1,7 @@
 # Only the default branch workflow can add changelog entries to same-repository PRs.
-subject: repo:tempoxyz@211589300/wallet-cli@1266776969:ref:refs/heads/main
+subject:
+  - repo:tempoxyz@211589300/wallet-cli@1266776969:pull_request
+  - repo:tempoxyz@211589300/wallet-cli@1266776969:ref:refs/heads/main
 claim_pattern:
   event_name: pull_request_target
   ref: refs/heads/main

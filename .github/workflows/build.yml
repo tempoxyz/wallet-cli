@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag whose source should be built and published
+        description: Release tag to publish or full branch ref to build without publishing
         required: false
         type: string
 
@@ -44,7 +44,12 @@ jobs:
             TAG="${GITHUB_REF#refs/tags/}"
           fi
 
-          if [[ "$TAG" == v* ]]; then
+          if [[ "$TAG" == refs/heads/* ]]; then
+            git check-ref-format "$TAG"
+            VERSION="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+            PACKAGES='["tempo-wallet","tempo-request"]'
+            RELEASE_TAG="$TAG"
+          elif [[ "$TAG" == v* ]]; then
             VERSION="${TAG#v}"
             PACKAGES='["tempo-wallet","tempo-request"]'
             RELEASE_TAG="$TAG"
@@ -59,10 +64,6 @@ jobs:
               echo "Unsupported package in tag: ${PACKAGE}" >&2
               exit 1
             fi
-          elif [[ "$TAG" == refs/heads/* || "$TAG" == "$GITHUB_REF" ]]; then
-            VERSION="0.0.0-dev.${GITHUB_RUN_NUMBER}"
-            PACKAGES='["tempo-wallet","tempo-request"]'
-            RELEASE_TAG="$TAG"
           else
             echo "Unsupported tag format: ${TAG}" >&2
             exit 1
@@ -82,7 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           ref="$GITHUB_SHA"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RELEASE_TAG" != refs/heads/* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RELEASE_TAG" == refs/heads/* && "$RELEASE_TAG" != "$GITHUB_REF" ]]; then
+            ref=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits" \
+              -f "sha=$RELEASE_TAG" -F per_page=1 --jq '.[0].sha')
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RELEASE_TAG" != refs/heads/* ]]; then
             if [[ "$GITHUB_REF" != refs/heads/main ]]; then
               echo "::error::Dispatch release builds from main."
               exit 1
@@ -102,6 +106,7 @@ jobs:
               exit 1
             fi
           fi
+          [[ "$ref" =~ ^[a-f0-9]{40}$ ]]
           printf 'ref=%s\n' "$ref" >> "$GITHUB_OUTPUT"
 
   # One job per platform builds every package the tag names: they share one install and
