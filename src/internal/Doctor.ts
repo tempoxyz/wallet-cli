@@ -13,11 +13,13 @@ import * as Config from './Config.ts'
 import type * as Context from './Context.ts'
 import * as Errors from './Errors.ts'
 import * as Keys from './Keys.ts'
+import * as Network from './Network.ts'
 import * as Process from './Process.ts'
 import * as Rpc from './Rpc.ts'
 import * as Sessions from './Sessions.ts'
 import * as TempoId from './TempoId.ts'
 import * as Tokens from './Tokens.ts'
+import * as Wallet from './Wallet.ts'
 
 /** The result of one check. */
 export type Result = {
@@ -245,6 +247,24 @@ async function checkIdentity(context: Context.Context): Promise<Finding[]> {
   const login = { command: 'login', description: 'Log in with Tempo ID' }
   const accounts = await context.accounts()
   const session = await accounts.session.get().catch(() => undefined)
+  const wallet = session
+    ? undefined
+    : await Wallet.load(accounts.config.store as Parameters<typeof Wallet.load>[0], {
+        chainId: context.network.chainId,
+        env: context.env,
+      }).catch(() => undefined)
+  if (wallet)
+    return [
+      {
+        cta: {
+          command: Network.command(context.network, 'login'),
+          description: 'Secure the wallet with a passkey',
+        },
+        message: `No user is logged in on ${context.network.name}. The unsecured wallet ${wallet.address} signs with a key that lives only on this machine, and is backed up in ${Wallet.backup(context.env)}. Run \`tempo wallet ${Network.command(context.network, 'login')}\` to secure it with a passkey.`,
+        name: 'session',
+        status: 'warn',
+      },
+    ]
   if (!session)
     return [
       {

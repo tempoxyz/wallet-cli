@@ -90,10 +90,13 @@ describe('fund', () => {
     expect(bad.json).toMatchObject({ code: 'E_USAGE' })
   })
 
-  test('fails with E_NOT_AUTHENTICATED when signed out', async () => {
-    const run = await Cli.run(['wallet', 'fund'], { home: Env.home() })
+  test('funds the unsecured wallet, which it creates, when signed out', async () => {
+    const home = Env.home()
+    const run = await Cli.run(['wallet', 'fund'], { home })
+    const address = await Cli.run(['wallet', 'address'], { home })
 
-    expect(run.exitCode).toBe(4)
-    expect(run.json).toMatchObject({ code: 'E_NOT_AUTHENTICATED' })
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(run.stderr).toContain('Created the unsecured wallet')
+    expect(run.json).toMatchObject({ account: address.json.address, status: 'funded' })
   })
 })

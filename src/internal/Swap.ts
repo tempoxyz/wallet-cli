@@ -26,7 +26,8 @@ const scale = 10_000n
  */
 export async function plan(context: Context.Context, options: plan.Options) {
   const { network } = context
-  const signer = await Context.signer(context)
+  // A preview signs nothing, so it creates no wallet.
+  const signer = await Context.signer(context, { create: !options.dryRun })
   if (
     !Number.isSafeInteger(options.slippageBps) ||
     options.slippageBps < 0 ||
@@ -94,13 +95,16 @@ export async function plan(context: Context.Context, options: plan.Options) {
     (error: unknown) => ({ error }),
   )
   const feeFromInput = feeToken.address.toLowerCase() === tokenIn.address.toLowerCase()
-  const readLimits = () =>
-    Rpc.accessKey(network, {
-      account: signer.account,
-      address: signer.address,
-      rpc,
-      tokens: feeFromInput ? [tokenIn.address] : [tokenIn.address, feeToken.address],
-    })
+  // An unsecured wallet's owner key signs with no access key, so no limit applies.
+  const readLimits = async (): Promise<Rpc.AccessKeyState> =>
+    signer.wallet
+      ? { limited: false, published: true, remaining: [], revoked: false }
+      : Rpc.accessKey(network, {
+          account: signer.account,
+          address: signer.address,
+          rpc,
+          tokens: feeFromInput ? [tokenIn.address] : [tokenIn.address, feeToken.address],
+        })
   const readBalance = async () =>
     (await Rpc.balances(network, { account: signer.account, rpc, tokens: [tokenIn] }))[0]?.amount ??
     0n

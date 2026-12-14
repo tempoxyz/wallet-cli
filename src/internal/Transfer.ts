@@ -18,6 +18,7 @@ import * as Network from './Network.ts'
 import * as Process from './Process.ts'
 import * as Rpc from './Rpc.ts'
 import * as Tokens from './Tokens.ts'
+import * as Wallet from './Wallet.ts'
 
 /** The days after which an idempotency record expires, so its key is free again. */
 const recordDays = 30
@@ -67,6 +68,12 @@ export async function client(
   context: Context.Context,
   signer: Awaited<ReturnType<typeof Context.signer>>,
 ) {
+  // An unsecured wallet's owner key signs for its account, with no access key and no limit.
+  // Its client records the send as the session's does, so a failed send keeps its idempotency record.
+  if (signer.wallet)
+    return (await Wallet.client(context.network, signer.wallet, {
+      submission: context.submission,
+    })) as never
   const accounts = await context.accounts()
   return accounts.viem({
     ...(signer.fixed ? { session: signer.fixed } : {}),

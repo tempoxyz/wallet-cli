@@ -31,9 +31,10 @@ export type User = {
    * hold. On the stack's chain, that account is a root account, which the device page offers to
    * upgrade to a configurable account. `server` creates an
    * account that Tempo ID's own secp256k1 owner signs for, on the stack's chain, before the device
-   * page opens.
+   * page opens. `none` creates no account before the device page, whose Approve of a claim
+   * creates the passkey that owns the claimed account.
    */
-  owner?: 'passkey' | 'server' | undefined
+  owner?: 'none' | 'passkey' | 'server' | undefined
 }
 
 /** A deterministic user for manual runs, and the default of the CLI form. */
@@ -197,11 +198,12 @@ export async function approve(options: approve.Options): Promise<approve.ReturnT
   }
 
   try {
-    if ((user.owner ?? 'passkey') === 'server') await serverAccount(context, { origin, user })
+    const owner = user.owner ?? 'passkey'
+    if (owner === 'server') await serverAccount(context, { origin, user })
     // `tempo-cli` creates no first account, so a passkey user signs in to wallet.tempo's stand-in
     // first, whose sign-in creates a passkey account for a user who holds none. A returning user only
     // signs in. The app's redirect back to Tempo ID's own page ends the step.
-    else
+    else if (owner === 'passkey')
       await drive(signUpUrl(origin), async () => {
         const current = new URL(page.url())
         if (

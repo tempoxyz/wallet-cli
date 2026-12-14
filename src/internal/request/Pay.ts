@@ -9,6 +9,7 @@ import * as Context from '../Context.ts'
 import * as Errors from '../Errors.ts'
 import * as Sessions from '../Sessions.ts'
 import * as TempoId from '../TempoId.ts'
+import * as Wallet from '../Wallet.ts'
 import * as Offers from './Offers.ts'
 
 /** The account that pays, and the access key that signs. */
@@ -22,11 +23,16 @@ export type Payer = {
   signer: `0x${string}`
   /** Where the payer came from: `--private-key`, `TEMPO_PRIVATE_KEY`, or the store's access key. */
   source: 'env' | 'flag' | 'key'
+  /** The unsecured wallet whose owner key pays, with its client, absent with a session. */
+  wallet?:
+    | { client: unknown; fetch: typeof globalThis.fetch | undefined; value: Wallet.Wallet }
+    | undefined
 }
 
 /**
  * Returns the payer. With a private key, it signs in a local owner key in memory, which stores
- * nothing. Otherwise it is the access key of `--key`, `TEMPO_ACCESS_KEY`, or the login.
+ * nothing. Otherwise it is the access key of `--key`, `TEMPO_ACCESS_KEY`, or the login, or without
+ * a login the unsecured wallet.
  *
  * @throws {Errors.CliError} With `E_USAGE` for a private key that is no 32-byte hex, and the errors
  *   of {@link Context.signer}.
@@ -34,6 +40,8 @@ export type Payer = {
 export async function payer(
   context: Context.Context,
   options: {
+    /** Whether a payer without a login creates the unsecured wallet. Defaults to `true`. */
+    create?: boolean | undefined
     /** The limit of the private key's access key: the cap, in the offer's token. */
     limit?: { amount: string; token: `0x${string}` } | undefined
     mpp: Record<string, unknown>
@@ -83,13 +91,22 @@ export async function payer(
     }
   }
 
-  const signer = await Context.signer(context)
+  const signer = await Context.signer(context, { create: options.create !== false })
   return {
     account: signer.account,
     accounts: await context.accounts(),
     fixed: signer.fixed,
     signer: signer.address,
     source: 'key',
+    ...(signer.wallet
+      ? {
+          wallet: {
+            client: await Wallet.client(context.network, signer.wallet),
+            fetch: options.mpp.fetch as typeof globalThis.fetch | undefined,
+            value: signer.wallet,
+          },
+        }
+      : {}),
   }
 }
 
@@ -117,6 +134,7 @@ export async function charge(
     url: string
   },
 ) {
+  if (payer.wallet) return unsecured(payer.wallet, options)
   let selected = false
   const mpp = payer.accounts.mpp({
     ...(options.clientId ? { clientId: options.clientId } : {}),
@@ -137,6 +155,67 @@ export async function charge(
 }
 
 /**
+ * Pays the charge `offer` with the owner key of an unsecured wallet, which holds no access key and
+ * so no limit: the caller checks the amount against `--max-spend` first. It pays at most once, and
+ * signs nothing once the request's signal aborts, such as at `--timeout`.
+ */
+async function unsecured(
+  wallet: NonNullable<Payer['wallet']>,
+  options: Parameters<typeof charge>[1],
+) {
+  const { Mppx, tempo } = await import('mppx/client')
+  const { signal } = options.init
+  const check = () => signal?.throwIfAborted()
+  const account = wallet.value.account
+  // Whether the owner key signed a payment, which can settle after an abort.
+  let signed = false
+  // mppx checks the signal once, before the credential, so the account checks it at each signature.
+  const checked = {
+    ...account,
+    async sign(...args: Parameters<NonNullable<typeof account.sign>>) {
+      check()
+      const signature = await account.sign!(...args)
+      check()
+      signed = true
+      return signature
+    },
+    async signTransaction(...args: Parameters<typeof account.signTransaction>) {
+      check()
+      const transaction = await account.signTransaction(...args)
+      check()
+      signed = true
+      return transaction
+    },
+  }
+  let selected = false
+  const mppx = Mppx.create({
+    ...(wallet.fetch ? { fetch: wallet.fetch } : {}),
+    methods: [
+      tempo.charge({
+        account: checked as never,
+        clientId: options.clientId ?? 'tempo-cli',
+        expectedChainId: wallet.value.chainId,
+        getClient: () => wallet.client as never,
+        ...(options.mode ? { mode: options.mode } : {}),
+      } as never),
+    ],
+    // A merchant can settle the first credential even if it replies with another 402.
+    orderChallenges: (candidates: readonly { challenge: Offers.Offer }[]) => {
+      if (selected) return []
+      selected = true
+      const match = candidates.find(({ challenge }) => Offers.same(challenge, options.offer))
+      return match ? [match] : []
+    },
+    polyfill: false,
+  } as never) as unknown as { fetch: typeof globalThis.fetch }
+  return mppx.fetch(options.url, options.init).catch((error: unknown) => {
+    // Viem wraps the reason of an abort before a signature in its own error.
+    if (signal?.aborted && !signed) throw signal.reason
+    throw refusal(error)
+  })
+}
+
+/**
  * Returns the session manager that pays the session `offer`: it reuses the open channel of the
  * origin that the sessions file holds, or opens one with a deposit of at most `maxDeposit`.
  */
@@ -150,6 +229,13 @@ export async function session(
     url: string
   },
 ) {
+  // A channel's vouchers sign with an access key, which an unsecured wallet holds none of.
+  if (payer.wallet)
+    throw Errors.from(
+      'E_PAYMENT',
+      'The server offers a session, which an unsecured wallet cannot pay. Run `tempo wallet login` to secure the wallet, then run the command again.',
+      { cta: [{ command: 'tempo wallet login', description: 'Secure the wallet with a passkey' }] },
+    )
   const origin = Sessions.origin(options.url) ?? ''
   const channelStore = await Sessions.channelStore(options.env, {
     chainId: options.network.chainId,
