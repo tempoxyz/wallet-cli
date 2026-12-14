@@ -33,6 +33,7 @@ export function from(context: { agent?: boolean; globals?: unknown }, options: f
         ...(options.mpp ? { mpp: options.mpp } : {}),
         network,
         onCode: options.onCode,
+        submission: options.submission,
       })
       return instance
     },
@@ -42,6 +43,7 @@ export function from(context: { agent?: boolean; globals?: unknown }, options: f
     network,
     /** Receives each device code that a sign-in shows. */
     onCode: options.onCode,
+    submission: options.submission,
   }
 }
 
@@ -52,6 +54,7 @@ export declare namespace from {
     env?: NodeJS.ProcessEnv | undefined
     mpp?: Record<string, unknown> | undefined
     onCode?: TempoId.create.Options['onCode']
+    submission?: TempoId.create.Options['submission']
   }
 }
 
@@ -193,12 +196,14 @@ export async function signer(
             privateKey: login.privateKey,
           },
         } as never,
+        expiresAt: login.expiresAt,
         name: login.name,
         wallet: undefined,
       }
     return {
       account: account(current),
       address,
+      expiresAt: login?.expiresAt,
       fixed: undefined,
       name: login?.name ?? 'login',
       wallet: undefined,
@@ -227,6 +232,7 @@ export async function signer(
   return {
     account: entry.account,
     address: entry.address,
+    expiresAt: entry.expiresAt,
     fixed: {
       accessKey: {
         account: entry.account,
@@ -246,6 +252,8 @@ export type Signer = {
   account: `0x${string}`
   /** The access key's address, or the owner key's of an unsecured wallet. */
   address: `0x${string}`
+  /** When the access key expires, in milliseconds since the epoch, if it does. */
+  expiresAt?: number | undefined
   /** The session for `accounts.viem(...)` and `accounts.mpp(...)`, absent for the session's own access key. */
   fixed: Session | undefined
   name: string

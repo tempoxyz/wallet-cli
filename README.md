@@ -68,12 +68,12 @@ TEMPO_ACCESS_KEY=claude tempo wallet send 1 USDC.e 0x…
 | -------------------------- | --------------------------------------------------- |
 | Change limits              | `tempo wallet keys update claude --limit 20:USDC.e` |
 | Renew an access key        | `tempo wallet keys refresh claude`                  |
-| Revoke every access key    | `tempo wallet logout --revoke`                      |
+| End the connection         | `tempo wallet logout --disconnect`                  |
 | Agent access key elsewhere | `tempo wallet keys create ci --public-key 0x04…`    |
 
 Each change approves a new access key on the device page. Tempo ID's connections page shows each access key by its name, and revokes one access key there.
 
-Access keys of the earlier CLI keep working. After `login`, the CLI copies the access keys in `~/.tempo/wallet/store.json` that act for the same account into its own store, named `legacy-<address prefix>`, and does not change that file. Sign with one through `--key legacy-…`, and see them with `tempo wallet keys list`.
+Access keys of the earlier CLI keep working. After `login`, the CLI copies the access keys in `~/.tempo/wallet/store.json` that act for the same account into its own store, named `legacy-<address prefix>`, and does not change that file. Sign with one through `--key legacy-…`, and see them with `tempo wallet keys list`. An access key without spending limits shows as `unlimited`.
 
 ## Common Commands
 

@@ -116,7 +116,7 @@ export default Cli.command({
             accessKey: {
               address: login.address,
               expiresAt: Authorization.iso(login.expiresAt),
-              limits: [...login.limits],
+              limits: [...(login.limits ?? [])],
               name: login.name,
             },
             account: login.account,

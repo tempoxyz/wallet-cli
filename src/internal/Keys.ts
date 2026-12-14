@@ -31,8 +31,10 @@ export type Entry = {
    * an agent that sent only its public key.
    */
   kind: 'external' | 'local' | 'login'
-  /** The spending limits that the user approved, in token units. */
+  /** The spending limits in token units. Keep an array for all store readers. */
   limits: readonly Limit[]
+  /** Why the array has no entries. Without this field an empty array permits no spending. */
+  limitStatus?: 'unknown' | 'unlimited' | undefined
   /** The name, unique on the network. */
   name: string
   /**
@@ -158,8 +160,15 @@ export async function add(store: Store, entry: Entry) {
     const entries = await list(store)
     if (entries.some((other) => other.name === entry.name))
       throw Errors.usage(
-        `An access key named "${entry.name}" exists. Pick another name, or revoke it first.`,
-        { cta: [{ command: `keys revoke ${entry.name}`, description: 'Revoke it' }] },
+        `An access key named "${entry.name}" exists. Pick another name, or remove it from this machine first.`,
+        {
+          cta: [
+            {
+              command: `keys revoke ${entry.name} --local`,
+              description: 'Remove it from this machine',
+            },
+          ],
+        },
       )
     await store.setItem(item, [...entries, entry])
   })
@@ -200,4 +209,19 @@ export function parseLimit(value: string) {
 /** Formats a limit for output, such as `"5 USDC.e per 1d"`. */
 export function formatLimit(limit: Limit) {
   return `${limit.limit} ${limit.symbol ?? limit.token}${limit.period ? ` per ${limit.period}` : ''}`
+}
+
+/** Returns the known limits, null for unlimited spending, or unknown for an incomplete record. */
+export function limits<T>(entry: Entry, options: limits.Options<T>): T[] | null | 'unknown' {
+  const { map, policy } = options
+  if (entry.limitStatus === 'unlimited') return null
+  if (entry.limitStatus === 'unknown') return policy === 'unlimited' ? null : 'unknown'
+  return entry.limits.map(map)
+}
+
+export declare namespace limits {
+  type Options<T> = {
+    map: (limit: Limit, index: number) => T
+    policy?: 'limited' | 'unlimited' | undefined
+  }
 }

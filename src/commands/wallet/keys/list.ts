@@ -24,7 +24,13 @@ export default Cli.command({
         expired: z.boolean(),
         expiresAt: z.string().nullable(),
         kind: z.enum(['external', 'local', 'login']).describe("login for the session's access key"),
-        limits: z.array(Output.limit.extend({ remaining: z.string().nullable() })),
+        limits: z
+          .array(Output.limit.extend({ remaining: z.string().nullable() }))
+          .nullable()
+          .or(z.literal('unknown'))
+          .describe(
+            'The spending limits, null for unlimited spending, or unknown for an incomplete record',
+          ),
         name: z.string(),
         published: z
           .boolean()
@@ -78,12 +84,14 @@ export default Cli.command({
               key.kind,
               state(key),
               Render.date(key.expiresAt),
-              key.limits
-                .map((limit) => {
-                  const left = limit.remaining === null ? '' : ` (${limit.remaining} left)`
-                  return `${Render.amount(limit.limit, limit.symbol)}${left}`
-                })
-                .join(', ') || null,
+              key.limits === null || key.limits === 'unknown'
+                ? (key.limits ?? 'unlimited')
+                : key.limits
+                    .map((limit) => {
+                      const left = limit.remaining === null ? '' : ` (${limit.remaining} left)`
+                      return `${Render.amount(limit.limit, limit.symbol)}${left}`
+                    })
+                    .join(', ') || null,
               Render.paint('dim', key.address),
             ]),
           })
@@ -121,7 +129,7 @@ export default Cli.command({
         Rpc.accessKey(context.network, {
           account: entry.account,
           address: entry.address,
-          tokens: entry.limits.map((limit) => limit.token),
+          tokens: (entry.limits ?? []).map((limit) => limit.token),
         }),
       ),
     )
@@ -134,17 +142,20 @@ export default Cli.command({
           expired: Boolean(entry.expiresAt && entry.expiresAt <= Date.now()),
           expiresAt: Authorization.iso(entry.expiresAt),
           kind: entry.kind,
-          limits: entry.limits.map((limit, position) => {
-            const amount = state?.remaining[position]?.amount
-            return {
-              ...limit,
-              remaining:
-                state?.published === false
-                  ? limit.limit
-                  : amount === undefined
-                    ? null
-                    : Tokens.format(amount),
-            }
+          limits: Keys.limits(entry, {
+            policy: state?.spendPolicy,
+            map: (limit, position) => {
+              const amount = state?.remaining[position]?.amount
+              return {
+                ...limit,
+                remaining:
+                  state?.published === false
+                    ? limit.limit
+                    : amount === undefined
+                      ? null
+                      : Tokens.format(amount),
+              }
+            },
           }),
           name: entry.name,
           published: state ? (state.published ?? null) : null,

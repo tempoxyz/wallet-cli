@@ -27,7 +27,7 @@
   },
   "name": "tempo-wallet",
   "type": "module",
-  "version": "0.17.0",
+  "version": "1.0.5",
   "private": true,
   "description": "The Tempo wallet and request CLIs, signed in with Tempo ID.",
   "license": "MIT OR Apache-2.0",
@@ -56,6 +56,12 @@
     "ox": "catalog:",
     "qr": "catalog:",
     "viem": "catalog:"
+  },
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "catalog:",
+    "@oven/bun-darwin-x64-baseline": "catalog:",
+    "@oven/bun-linux-aarch64": "catalog:",
+    "@oven/bun-linux-x64-baseline": "catalog:"
   },
   "packageManager": "pnpm@11.0.8",
   "sideEffects": false,

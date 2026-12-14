@@ -33,6 +33,12 @@ type Record_ = {
   keyType?: string | undefined
   /** The spending limits, in base units, with each period in seconds. */
   limits?: readonly { limit: bigint; period?: number | undefined; token: string }[] | undefined
+  /**
+   * `1` when the record holds the exact permissions, so an absent `limits` means no limits and an
+   * empty one means no spending. Otherwise the earlier CLI did not record whether an empty `limits`
+   * is whole.
+   */
+  permissionSemantics?: number | undefined
   privateKey?: string | undefined
 }
 
@@ -82,7 +88,9 @@ export async function read(env: NodeJS.ProcessEnv): Promise<Record<string, unkno
  * Copies the access keys of the earlier CLI's store that act for `account` on `chainId` into the
  * named access keys, once each. An access key that expired, that holds no key material that this
  * CLI signs with, or whose address an access key of this store holds stays out. A copied access
- * key that the user removes here does not return. Returns the new entries.
+ * key that the user removes here does not return. A copy that holds an empty list for an access key
+ * without limits loses the list from its placeholder authorization, since an empty list spends nothing. Returns the new entries, not
+ * the repaired copies.
  */
 export async function importKeys(store: Store, options: importKeys.Options) {
   if (!Fs.existsSync(path(options.env))) return []
@@ -103,8 +111,30 @@ export async function importKeys(store: Store, options: importKeys.Options) {
   return Keys.update(store, async () => {
     const value = await store.getItem(item)
     const copied = new Set(Array.isArray(value) ? (value as string[]) : [])
-    if (candidates.every((candidate) => copied.has(candidate.address.toLowerCase()))) return []
-    const entries = await Keys.list(store)
+    const stored = await Keys.list(store)
+    const entries = stored.map((entry) => {
+      if (entry.kind !== 'local' || entry.limits?.length !== 0) return entry
+      if (entry.limitStatus || entry.chainId !== options.chainId) return entry
+      if (entry.account.toLowerCase() !== options.account.toLowerCase()) return entry
+      const address = entry.address.toLowerCase()
+      if (!copied.has(address)) return entry
+      // Use the same first record as insertion. Never transplant a different authorization.
+      const candidate = candidates.find((candidate) => candidate.address.toLowerCase() === address)
+      if (!candidate?.limitStatus || candidate.expiresAt !== entry.expiresAt) return entry
+      if (candidate.expiresAt && candidate.expiresAt <= Date.now()) return entry
+      const auth = entry.keyAuthorization as Awaited<ReturnType<typeof rpc>> | undefined
+      if (!auth || auth.keyId.toLowerCase() !== address) return entry
+      if (auth.limits == null) return { ...entry, limitStatus: 'unlimited' as const }
+      if (auth.limits.length || typeof auth.signature === 'string') return entry
+      if (auth.signature?.type !== 'secp256k1') return entry
+      const zero = '0x' + '0'.repeat(64)
+      if (auth.signature.r !== zero || auth.signature.s !== zero) return entry
+      const { limits: _, ...keyAuthorization } = auth
+      return { ...entry, keyAuthorization, limitStatus: candidate.limitStatus }
+    })
+    const repaired = entries.some((entry, index) => entry !== stored[index])
+    if (!repaired && candidates.every((candidate) => copied.has(candidate.address.toLowerCase())))
+      return []
     const added: Keys.Entry[] = []
     for (const candidate of candidates) {
       const address = candidate.address.toLowerCase()
@@ -116,7 +146,7 @@ export async function importKeys(store: Store, options: importKeys.Options) {
       const name = names.has(candidate.name) ? `${candidate.name}-${added.length}` : candidate.name
       added.push({ ...candidate, name })
     }
-    if (added.length > 0) await store.setItem(Keys.item, [...entries, ...added])
+    if (added.length > 0 || repaired) await store.setItem(Keys.item, [...entries, ...added])
     await store.setItem(item, [...copied])
     return added
   })
@@ -186,6 +216,11 @@ async function toEntry(record: Record_): Promise<Keys.Entry | undefined> {
 
   const keyAuthorization = await rpc(record, keyType)
   const signed = Authorization.read(keyAuthorization)
+  if (signed.address.toLowerCase() !== record.address.toLowerCase()) return undefined
+  if (keyAuthorization.keyType !== keyType) return undefined
+  const chain = Number(keyAuthorization.chainId)
+  if (chain !== 0 && chain !== record.chainId) return undefined
+  const exact = Boolean(record.keyAuthorization) || record.permissionSemantics === 1
   return {
     account: record.access as `0x${string}`,
     address: record.address as `0x${string}`,
@@ -194,10 +229,13 @@ async function toEntry(record: Record_): Promise<Keys.Entry | undefined> {
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     keyAuthorization,
     kind: 'local',
-    limits: signed.limits.map((limit) => ({
+    limits: (signed.limits ?? []).map((limit) => ({
       ...limit,
       ...(limit.period ? { period: period(limit.period) } : {}),
     })),
+    ...(!signed.limits
+      ? { limitStatus: exact ? ('unlimited' as const) : ('unknown' as const) }
+      : {}),
     name: `legacy-${record.address.slice(2, 10).toLowerCase()}`,
     ...material,
   }
@@ -208,6 +246,10 @@ async function toEntry(record: Record_): Promise<Keys.Entry | undefined> {
  * signed authorization once the chain registered the access key. For such an access key, the
  * authorization holds its fields with an empty signature. Viem attaches no authorization of an
  * access key that the chain registered, so the chain never reads the signature.
+ *
+ * The authorization has no `limits` for a record without limits, since an access key without limits
+ * spends any amount. It has none for an empty list of a record without exact permissions either,
+ * since the earlier CLI did not record whether that list is whole, so the chain decides.
  */
 async function rpc(record: Record_, keyType: string) {
   const [{ Hex }, { KeyAuthorization }] = await Promise.all([import('ox'), import('ox/tempo')])
@@ -216,16 +258,22 @@ async function rpc(record: Record_, keyType: string) {
       record.keyAuthorization as Parameters<typeof KeyAuthorization.toRpc>[0],
     )
   const zero = Hex.fromNumber(0, { size: 32 })
+  const limits =
+    record.limits?.length || record.permissionSemantics === 1 ? record.limits : undefined
   return {
     chainId: Hex.fromNumber(record.chainId ?? 0),
     expiry: record.expiry ? Hex.fromNumber(record.expiry) : null,
     keyId: record.address as `0x${string}`,
     keyType: keyType as 'p256' | 'secp256k1',
-    limits: (record.limits ?? []).map((limit) => ({
-      limit: Hex.fromNumber(BigInt(limit.limit)),
-      ...(limit.period ? { period: Hex.fromNumber(limit.period) } : {}),
-      token: limit.token as `0x${string}`,
-    })),
+    ...(limits
+      ? {
+          limits: limits.map((limit) => ({
+            limit: Hex.fromNumber(BigInt(limit.limit)),
+            ...(limit.period ? { period: Hex.fromNumber(limit.period) } : {}),
+            token: limit.token as `0x${string}`,
+          })),
+        }
+      : {}),
     signature: { r: zero, s: zero, type: 'secp256k1' as const, yParity: '0x0' as const },
   }
 }

@@ -5,7 +5,10 @@
  */
 import * as Crypto from 'node:crypto'
 import * as Fs from 'node:fs'
+import * as Http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import * as Path from 'node:path'
+import { Readable } from 'node:stream'
 
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
@@ -19,6 +22,86 @@ async function balance(home: string, token: string) {
   const run = await Cli.run(['wallet', 'balance', '--token', token], { home })
   return run.json.balances[0].amount as string
 }
+
+describe('send input', () => {
+  test.each([
+    ['0.00', recipient, 'The amount is zero.'],
+    ['1', '0x70997970c51812dc3A010C7d01b50e0d17dc79C8', 'The recipient checksum is incorrect.'],
+  ])('rejects %s to %s before claiming the transfer', async (amount, to, message) => {
+    const home = Env.home()
+    const run = await Cli.run(
+      ['wallet', 'send', amount, 'pathUSD', to, '--idempotency-key', 'invoice', '--yes'],
+      { home },
+    )
+    expect(run.json).toMatchObject({ code: 'E_USAGE', message: expect.stringContaining(message) })
+    expect(Fs.existsSync(Path.join(home, 'idempotency'))).toBe(false)
+  })
+
+  test('accepts uppercase recipient digits without a checksum', async () => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    const to = '0x70997970C51812DC3A010C7D01B50E0D17DC79C8'
+    const run = await Cli.run(['wallet', 'send', '1', 'pathUSD', to, '--dry-run'], { home })
+    expect(run.exitCode, run.stderr).toBe(0)
+    expect(JSON.stringify(run.json)).toContain(recipient)
+  })
+
+  test('keeps a claim when the signing client cannot confirm the transfer', async () => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    const args = [
+      'wallet',
+      'send',
+      '0.25',
+      'pathUSD',
+      recipient,
+      '--idempotency-key',
+      'invoice',
+      '--yes',
+    ]
+    // The real node receives the transaction. Drop confirmation traffic after the send.
+    const rpc = Env.stack()!.TEMPO_RPC_URL!
+    let submitted = false
+    const proxy = Http.createServer(async (request, response) => {
+      const body = await new Response(Readable.toWeb(request) as ReadableStream).json()
+      if (submitted) {
+        response.destroy()
+        return
+      }
+      const sending = body.method === 'eth_sendRawTransactionSync'
+      if (sending) body.params[1] = 1
+      const answer = await fetch(rpc, {
+        body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+      })
+      const reply = await answer.json()
+      if (sending && (reply.result || reply.error?.code === 4)) {
+        submitted = true
+        if (reply.result) {
+          response.destroy()
+          return
+        }
+      }
+      response.writeHead(answer.status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(reply))
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = proxy.address() as AddressInfo
+      const failed = await Cli.run(args, {
+        env: { TEMPO_RPC_URL: `http://127.0.0.1:${port}` },
+        home,
+      })
+      expect(submitted, failed.stdout).toBe(true)
+      expect(failed.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+      const retry = await Cli.run(args, { home })
+      expect(retry.json).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN' })
+    } finally {
+      proxy.close()
+    }
+  })
+})
 
 describe('send', () => {
   let home: string
@@ -217,7 +300,15 @@ describe('send', () => {
     const args = ['wallet', 'send', '0.5', 'alphaUSD', recipient, '--idempotency-key', key, '--yes']
     const runs = await Promise.all([Cli.run(args, { home }), Cli.run(args, { home })])
 
-    expect(runs.filter((run) => run.json.status === 'success')).toHaveLength(1)
+    // The other run can see the claim before or after the receipt is recorded.
+    const sent = runs.find((run) => run.json.idempotentReplay === false)
+    expect(sent?.json).toMatchObject({ status: 'success' })
+    const other = runs.find((run) => run !== sent)
+    if (other?.exitCode === 0) {
+      const { idempotentReplay, ...receipt } = other.json
+      expect(idempotentReplay).toMatchInlineSnapshot(`true`)
+      expect({ ...receipt, idempotentReplay: false }).toEqual(sent?.json)
+    } else expect(other?.json.code).toMatchInlineSnapshot(`"E_PAYMENT_OUTCOME_UNKNOWN"`)
     // The fee comes out of alphaUSD too, so the balance drops by a little more than one transfer.
     expect(Number(await balance(home, 'alphaUSD'))).toBeCloseTo(before - 0.5, 2)
   })

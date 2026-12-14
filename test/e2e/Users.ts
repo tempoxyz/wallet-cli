@@ -8,10 +8,46 @@ import * as Fs from 'node:fs'
 import * as Os from 'node:os'
 import * as Path from 'node:path'
 
+import { Accounts, Store } from 'accounts/lite'
+import { local } from 'accounts/plugins'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { Addresses, Scopes, Selectors } from 'viem/tempo'
+
 import * as Chain from '../stack/Chain.ts'
 import * as Device from '../stack/Device.ts'
 import * as Cli from './Cli.ts'
+import * as Env from './Env.ts'
 import * as Proof from './Proof.ts'
+
+/** Funds a local owner and saves a persistent SDK session for the CLI in `home`. */
+export async function localAccount(home: string) {
+  const privateKey = generatePrivateKey()
+  const accounts = Accounts.create({
+    chain: Chain.chain.id,
+    clientId: 'tempo-cli',
+    plugins: [local()],
+    store: Store.file(Path.join(home, 'id', 'store.local.json')),
+    url: Env.cli(home).TEMPO_ID_URL!,
+  })
+  const reserve = Scopes.contract(Addresses.tip20ChannelReserve, Selectors.tip20ChannelReserve)
+  const token = Scopes.tip20(Chain.tokens.pathUsd)
+  await accounts.local.import({
+    accessKey: {
+      expiry: '1h',
+      limits: [{ limit: '1', token: Chain.tokens.pathUsd }],
+      scopes: [
+        token.transfer(),
+        token.transferWithMemo(),
+        reserve.open(),
+        reserve.requestClose(),
+        reserve.topUp(),
+        reserve.withdraw(),
+      ],
+    },
+    privateKey,
+  })
+  await Chain.fund(privateKeyToAccount(privateKey).address)
+}
 
 /** Returns a new user with a unique email address, whose first Tempo Account `owner` creates. */
 export function create(options: { owner?: Device.User['owner'] } = {}): Device.User {

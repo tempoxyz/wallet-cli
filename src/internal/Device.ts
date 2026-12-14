@@ -94,8 +94,12 @@ export async function create(context: Context.Context, options: create.Options) 
 
   if ((await Keys.list(store)).some((entry) => entry.name === name))
     throw Errors.usage(
-      `An access key named "${name}" exists. Pick another name, or revoke it first.`,
-      { cta: [{ command: `keys revoke ${name}`, description: 'Revoke it' }] },
+      `An access key named "${name}" exists. Pick another name, or remove it from this machine first.`,
+      {
+        cta: [
+          { command: `keys revoke ${name} --local`, description: 'Remove it from this machine' },
+        ],
+      },
     )
 
   const { limits, request } = await Authorization.permissions(context.network, {
@@ -121,7 +125,7 @@ export async function create(context: Context.Context, options: create.Options) 
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     keyAuthorization: approved.accessKey.keyAuthorization,
     kind: approved.privateKey ? 'local' : 'external',
-    limits: Authorization.approved(limits, signed.limits),
+    ...Authorization.approved(limits, signed.limits),
     name,
     ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
@@ -156,10 +160,15 @@ export type AccessKey = {
  * Replaces the access key `entry` with a new one of the same name, approved on the device page,
  * with `limits` (default: the limits of `entry`) and `expiry`. The login key renews through a new
  * login. Writes the new access key to the store, and drops the private key of the old one, so it
- * never signs again from this machine. Returns the new entry.
+ * never signs again from this machine. An access key without known limits cannot be replaced because
+ * Tempo ID grants no access key without limits. Returns the new entry.
  */
 export async function replace(context: Context.Context, options: replace.Options) {
   const { entry } = options
+  if (entry.limitStatus || (!options.limits && !entry.limits.length))
+    throw Errors.usage(
+      'The replacement cannot preserve these spending limits. Run tempo wallet keys create with explicit limits instead.',
+    )
   if (entry.kind === 'external')
     throw Errors.usage(
       `The access key "${entry.name}" signs elsewhere, so this machine cannot replace it. Create a new access key with --public-key where its private key lives, then revoke this one.`,
@@ -168,7 +177,7 @@ export async function replace(context: Context.Context, options: replace.Options
   const store = accounts.config.store as Parameters<typeof Keys.put>[0]
   const limits =
     options.limits ??
-    entry.limits.map(
+    (entry.limits ?? []).map(
       (limit) => `${limit.limit}:${limit.token}${limit.period ? `/${limit.period}` : ''}`,
     )
 
@@ -204,7 +213,7 @@ export async function replace(context: Context.Context, options: replace.Options
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     keyAuthorization: approved.accessKey.keyAuthorization,
     kind: 'local',
-    limits: Authorization.approved(parsed, signed.limits),
+    ...Authorization.approved(parsed, signed.limits),
     ...(approved.privateKey ? { privateKey: approved.privateKey } : {}),
     ...(entry.scopes ? { scopes: entry.scopes } : {}),
   }
@@ -212,7 +221,7 @@ export async function replace(context: Context.Context, options: replace.Options
   return {
     address: next.address,
     expiresAt: Authorization.iso(next.expiresAt),
-    limits: [...next.limits],
+    limits: [...(next.limits ?? [])],
     name: next.name,
     previous: entry.address,
   }

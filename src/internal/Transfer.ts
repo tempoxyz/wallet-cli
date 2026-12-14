@@ -42,14 +42,22 @@ export function memo(value: string): `0x${string}` {
 /**
  * Returns the address of a recipient.
  *
- * @throws {Errors.CliError} With `E_USAGE`, for a value that is no address, or the zero address.
+ * @throws {Errors.CliError} With `E_USAGE`, for an invalid address, a mixed-case checksum mismatch, or the zero address.
  */
-export function recipient(value: string) {
+export async function recipient(value: string) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(value))
     throw Errors.usage(`"${value}" is no address. Pass a full 0x address.`)
   if (/^0x0{40}$/.test(value))
     throw Errors.usage('The recipient is the zero address. Pass another address.')
+  const { isAddress } = await import('viem')
+  if (/[a-f]/.test(value) && /[A-F]/.test(value) && !isAddress(value, { strict: true }))
+    throw Errors.usage('The recipient checksum is incorrect. Check the address with the recipient.')
   return value.toLowerCase() as `0x${string}`
+}
+
+/** Whether the SDK can show a device code to replace the session's access key. */
+export function canRetry(context: Context.Context) {
+  return Process.interactive() && !context.agent
 }
 
 /**
@@ -65,7 +73,7 @@ export async function client(
   const accounts = await context.accounts()
   return accounts.viem({
     ...(signer.fixed ? { session: signer.fixed } : {}),
-    retry: Process.interactive() && !context.agent,
+    retry: canRetry(context),
   })
 }
 
@@ -76,6 +84,7 @@ export async function client(
 export async function normalize(error: unknown): Promise<Errors.CliError> {
   if (error instanceof Errors.CliError) return error
   const text = describe(error)
+  if (/KeyExpired|ExpiryInPast/i.test(text)) return Errors.keyExpired()
   if (/SpendingLimitExceeded|spending limit/i.test(text))
     return Errors.from(
       'E_LIMIT_EXCEEDED',
@@ -352,11 +361,15 @@ export async function send(context: Context.Context, options: send.Options): Pro
     if (record) await save(record.path, { ...record.entry, hash, result, status: 'success' })
     return result
   } catch (error) {
-    const hash = sentHash(error)
+    const hash = sentHash(context.submission?.error) ?? sentHash(error)
     const normalized = await normalize(error)
-    const refused = !hash && normalized.code !== 'E_NETWORK' && normalized.code !== 'E_RUNTIME'
+    // A receipt poll can fail with the same message as a refusal after the node accepted the send.
+    // No error text proves that the idempotency key is safe to release.
     if (record && hash) await save(record.path, { ...record.entry, hash })
-    else if (record && refused) await Fs.rm(record.path, { force: true })
+    else if (record && context.submission?.sent === false) {
+      await Fs.rm(record.path, { force: true })
+      throw normalized
+    }
     if (hash)
       throw Errors.from(
         'E_PAYMENT_OUTCOME_UNKNOWN',
@@ -370,7 +383,7 @@ export async function send(context: Context.Context, options: send.Options): Pro
           ],
         },
       )
-    if (record && !refused)
+    if (record)
       throw Errors.from(
         'E_PAYMENT_OUTCOME_UNKNOWN',
         `The transfer may have been sent: ${normalized.message} Check the balance before you retry with a new idempotency key.`,

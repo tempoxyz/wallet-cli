@@ -29,6 +29,10 @@ export type Server = {
   other: (path: string) => string
   /** The payee, which receives each payment. */
   payee: `0x${string}`
+  /** Number of credentials that the repeated charge received. */
+  readonly repeated: number
+  /** Number of requests to the session endpoints that fail after payment. */
+  readonly sessionAttempts: number
   /** The URL of `path` on the server. */
   url: (path: string) => string
 }
@@ -99,6 +103,19 @@ export async function start(): Promise<Server> {
     sse: { poll: true },
     store,
   })
+  const authenticated = Mppx.create({
+    methods: [
+      tempo.session({
+        account: payee,
+        chainId: Chain.chain.id,
+        currency,
+        getClient: () => client as never,
+        store,
+      }),
+    ],
+    requiresAuth: true,
+    secretKey: crypto.randomUUID(),
+  })
   const payment = Mppx.create({
     methods: [
       tempo.charge({
@@ -158,6 +175,8 @@ export async function start(): Promise<Server> {
     secretKey: crypto.randomUUID(),
   })
 
+  let repeated = 0
+  let sessionAttempts = 0
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const origin = url.origin
@@ -233,6 +252,15 @@ export async function start(): Promise<Server> {
         return result.status === 402
           ? result.challenge
           : new Response('Unexpected', { status: 500 })
+      }
+      // A fresh charge after each credential, even after the first payment.
+      case '/charge/repeat': {
+        if (request.headers.has('authorization')) repeated++
+        const result = await payment.tempo.charge({
+          amount: '0.01',
+          description: crypto.randomUUID(),
+        })(new Request(request.url))
+        return result.status === 402 ? result.challenge : new Response(null, { status: 500 })
       }
       // A free charge, which the payer answers with a signed proof.
       case '/zero': {
@@ -376,10 +404,15 @@ export async function start(): Promise<Server> {
           headers: { 'content-type': 'text/event-stream' },
         })
       // An MPP `evm` charge of 0.01 USDC, without the x402 offer of the same charge.
+      case '/evm/expiring':
       case '/evm': {
-        const result = await payment.evm.charge({ amount: '0.01', description: 'A fortune' })(
-          request,
-        )
+        const result = await payment.evm.charge({
+          amount: '0.01',
+          description: 'A fortune',
+          ...(url.pathname === '/evm/expiring'
+            ? { expires: new Date(Date.now() + 800).toISOString() }
+            : {}),
+        })(request)
         if (result.status !== 402)
           return result.withReceipt(Response.json({ fortune: 'Paid in USDC with MPP.' }))
         const headers = new Headers(result.challenge.headers)
@@ -404,6 +437,17 @@ export async function start(): Promise<Server> {
         return Response.json({ free: true })
       case '/redirect':
         return new Response(null, { headers: { location: '/free' }, status: 302 })
+      case '/session/auth': {
+        const result = await authenticated.tempo.session({
+          amount: '0.01',
+          suggestedDeposit: '0.05',
+          unitType: 'request',
+        })(request)
+        if (result.status === 402) return result.challenge
+        return result.withReceipt(Response.json({ content: 'Paid with a voucher.' }))
+      }
+      case '/session/drop':
+      case '/session/fail':
       case '/session': {
         const result = await payment.tempo.session({
           amount: '0.01',
@@ -491,6 +535,14 @@ export async function start(): Promise<Server> {
 
   const listener = async (request: Http.IncomingMessage, response: Http.ServerResponse) => {
     try {
+      if (request.url === '/session/drop' || request.url === '/session/fail') {
+        sessionAttempts++
+        if (request.headers.authorization || request.headers['payment-authorization']) {
+          if (request.url === '/session/drop') response.destroy()
+          else response.writeHead(500).end()
+          return
+        }
+      }
       await NodeListener.sendResponse(
         response,
         await handle(ServerRequest.fromNodeListener(request, response)),
@@ -529,6 +581,12 @@ export async function start(): Promise<Server> {
     origin,
     other: (path) => `${origins.other}${path}`,
     payee: payee.address,
+    get repeated() {
+      return repeated
+    },
+    get sessionAttempts() {
+      return sessionAttempts
+    },
     url: (path) => `${origin}${path}`,
   }
 }

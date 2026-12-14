@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.0.5 (2026-12-14)
+
+### Patch Changes
+
+- Restored ARM64 builds for both CLI binaries on Linux and macOS.
+- Included the transfer checks, payment limits, session closing, and cross-chain funding recovery changes from the unpublished 1.0.4 build.
+
+## 1.0.4 (2026-12-14)
+
+### Patch Changes
+
+- `tempo wallet send` checks the recipient and amount before submission. Updated payment limits, session closing, and cross-chain funding recovery.
+
+## 1.0.3 (2026-12-13)
+
+### Patch Changes
+
+- `tempo request` keeps spending limits in suggested funding commands. `tempo wallet transfer --mach` uses the selected charge throughout payment.
+
+## 1.0.2 (2026-12-13)
+
+### Patch Changes
+
+- Fixed `tempo wallet swap` sending a swap that the limit of the access key could not cover, which reverted on chain and still paid its fee. Before the prompt and in `--dry-run`, the swap now reads what the access key has left of its limits. It fails with `E_LIMIT_EXCEEDED` when twice the maximum input, for the `approve` and the swap, plus the maximum fee exceeds it. The balance check counts the fee too.
+- Fixed `tempo wallet swap` asking for confirmation before it checked that the access key may call the DEX. The swap now fills its transaction with the signing access key first, so a missing `--scope dex` fails with `E_USAGE` before the prompt and in `--dry-run`.
+
+## 1.0.1 (2026-12-13)
+
+### Patch Changes
+
+- Fixed `tempo request --key legacy-…` failing with `E_LIMIT_EXCEEDED` for an access key of the earlier CLI without spending limits, which pays again now. `keys list` and `whoami` report `limits: null`, shown as `unlimited`, for such an access key, and the next command repairs copies that earlier versions made.
+
+## 1.0.0 (2026-12-10)
+
+### Major Changes
+
+- Rebuilt `tempo wallet` and `tempo request` on Tempo ID, with named access keys, `activity`, `receive`, and `doctor --fix`, kept x402, MPP `evm` offers, and cross-chain funding, and removed the wallet.tempo login.
+
+### Patch Changes
+
+- Fixed `tempo wallet transfer --credits --mpp-challenge` paying a Tempo charge that sets `methodDetails.memo`. Only a signed transaction can pay such a challenge, so the server rejected the pushed transfer after it had moved funds. The command now refuses the challenge before sending anything.
+- Copied the access keys (secp256k1 and P-256) and the remote payers of the earlier CLI's `wallet/store.json` after login, so they keep signing as `legacy-<address prefix>`.
+- Fixed `tempo request` ignoring the memo a Tempo charge sets in `methodDetails.memo`: the transfer now carries that memo instead of the attribution memo, so servers that bind a payment to their own memo accept it. Updated mppx from 0.13.6 to 0.22.7, which also skips a challenge that names `header="Authorization"`; a challenge that omits `header` is paid as before, and a 402 left with no other challenge now fails with an error that names the skipped one instead of "Malformed payment challenge".
+
 ## 0.17.0 (2026-12-04)
 
 ### Minor Changes

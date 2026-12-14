@@ -1,7 +1,7 @@
 /**
- * `tempo wallet funding recover`: asks the route of a funding operation how it stands, and confirms
- * a delivery on the destination. It never quotes or sends. A settled attempt is forgotten, so the
- * request funds again.
+ * `tempo wallet funding recover`: asks the route of a funding operation how it stands, and keeps
+ * attempts whose delivery the route cannot prove. It never quotes or sends. After independent verification,
+ * --release removes the reservation without asserting delivery.
  * @module
  */
 import { Cli, z } from 'incur'
@@ -12,22 +12,45 @@ import * as Errors from '../../../internal/Errors.ts'
 import * as Funding from '../../../internal/Funding.ts'
 import * as Human from '../../../internal/Human.ts'
 import * as Network from '../../../internal/Network.ts'
+import * as Process from '../../../internal/Process.ts'
 
 export default Cli.command({
   args: z.object({
     id: z.string().describe('The funding operation, from a failed request or `funding list`'),
   }),
   description: 'Check a cross-chain funding operation with its route. It sends nothing.',
-  // A settled attempt is forgotten, so a later request funds again.
-  mcp: { annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true } },
+  mcp: {
+    annotations: {
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+      readOnlyHint: false,
+    },
+  },
+  options: z.object({
+    release: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Release the reservation only after verifying settlement with the provider and stopping the original request',
+      ),
+    yes: z.boolean().default(false).describe('Confirm release without a prompt'),
+  }),
   output: z.object({
     id: z.string(),
     network: z.string(),
     reference: z.string().nullable(),
     status: z
-      .enum(['action_required', 'completed', 'not_started', 'pending', 'refunded'])
+      .enum([
+        'action_required',
+        'balance_checked',
+        'not_started',
+        'pending',
+        'refunded',
+        'released',
+      ])
       .describe(
-        'completed: the USDC arrived. refunded: the tokens came back. pending: still in flight. action_required: contact Relay',
+        'balance_checked: the payment balance was sufficient, not proof of delivery. released: reservation removed. refunded: the tokens came back. pending: still in flight. action_required: verify the transfer with the bridge provider',
       ),
   }),
   render: Human.render,
@@ -67,8 +90,7 @@ export default Cli.command({
 
     if (!operation) {
       // A young attempt can belong to a request that did not claim its operation yet.
-      if (attempt && !Funding.abandoned(attempt)) return pending(null)
-      Funding.remove(env, { id })
+      if (attempt && !(await Funding.abandon(env, attempt))) return pending(null)
       return { id, network: network.name, reference: null, status: 'not_started' as const }
     }
     const reference = operation.reference ?? operation.quote.reference
@@ -84,12 +106,35 @@ export default Cli.command({
         `Funding operation ${Errors.sanitize(id)} used a route that ${network.name} does not offer.`,
       )
     if (status === 'pending') return pending(reference)
-    if (status === 'completed' || status === 'refunded') Funding.remove(env, { id })
-    return {
-      id,
-      network: network.name,
-      reference,
-      status: status === 'actionRequired' ? ('action_required' as const) : status,
+    const base = { id, network: network.name, reference }
+    if (status === 'refunded') {
+      Funding.remove(env, { id })
+      return { ...base, status }
     }
+    if (c.options.release && attempt) {
+      await Process.confirm(
+        'Verify settlement with the bridge provider and stop the original request first. Releasing its USDC can let another request spend it. Release?',
+        { yes: c.options.yes },
+      )
+      Funding.remove(env, { id })
+      return { ...base, status: 'released' as const }
+    }
+    const result = {
+      ...base,
+      status:
+        status === 'actionRequired' ? ('action_required' as const) : ('balance_checked' as const),
+    }
+    if (!attempt) return result
+    return c.ok(result, {
+      cta: {
+        commands: [
+          {
+            command: Network.command(network, `funding recover ${id} --release`),
+            description:
+              'Release only after verifying settlement with the provider and stopping the original request',
+          },
+        ],
+      },
+    })
   },
 })

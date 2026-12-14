@@ -50,6 +50,15 @@ Fs.mkdirSync(output, { recursive: true })
 for (const name of packages)
   for (const suffix of suffixes) {
     const file = Path.join(output, `${name}-${suffix}`)
+    // Bun downloads missing targets outside pnpm. Require the runtime of the lockfile instead.
+    const runtime = targets[suffix].replace('-arm64', '-aarch64')
+    const target = Path.join(root, 'node_modules', '@oven', runtime, 'bin', 'bun')
+    // Bun moves the native ARM64 runtime at install. Keep the glibc target on musl hosts.
+    const executable =
+      suffix === host() && process.arch === 'arm64' && !Fs.existsSync(target)
+        ? Path.join(root, 'node_modules', 'bun', 'bin', 'bun.exe')
+        : target
+    Fs.accessSync(executable, Fs.constants.X_OK)
     run('bun', [
       'build',
       entries[name],
@@ -62,6 +71,7 @@ for (const name of packages)
       '--minify',
       // Each chunk loads when imported, so `--version` skips the bundle of every command.
       '--splitting',
+      `--compile-executable-path=${executable}`,
       `--target=${targets[suffix]}`,
       `--outfile=${file}`,
     ])

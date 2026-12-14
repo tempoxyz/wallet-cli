@@ -118,8 +118,7 @@ export default Cli.command({
   },
   async run(c) {
     const context = Context.from(c, { onCode: Login.onCode({ browser: false }) })
-    const { account } = await Context.holder(context)
-    const planned = await Swap.plan(context, { ...c.args, ...c.options, account })
+    const planned = await Swap.plan(context, { ...c.args, ...c.options })
     const { output } = planned
 
     if (c.options.dryRun) {

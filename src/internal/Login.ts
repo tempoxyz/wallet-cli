@@ -136,8 +136,15 @@ export async function run(context: Context.Context, options: run.Options): Promi
   // A login key takes the place of an access key of the same name, which would lose its private key.
   if (taken)
     throw Errors.usage(
-      `An access key named "${options.name}" exists. Log in with another --name, or revoke it first.`,
-      { cta: [{ command: `tempo wallet keys revoke ${options.name}`, description: 'Revoke it' }] },
+      `An access key named "${options.name}" exists. Log in with another --name, or remove it from this machine first.`,
+      {
+        cta: [
+          {
+            command: `tempo wallet keys revoke ${options.name} --local`,
+            description: 'Remove it from this machine',
+          },
+        ],
+      },
     )
   const { limits, request } = await Authorization.permissions(context.network, {
     ...options,
@@ -190,7 +197,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
     createdAt: Date.now(),
     ...(signed.expiresAt ? { expiresAt: signed.expiresAt } : {}),
     kind: 'login',
-    limits: signed.limits ? Authorization.approved(limits, signed.limits) : limits,
+    ...Authorization.approved(limits, signed.limits),
     name: options.name,
     ...(wallet ? { privateKey: wallet.privateKey } : {}),
     ...(options.scopes?.length ? { scopes: options.scopes } : {}),
@@ -214,7 +221,7 @@ export async function run(context: Context.Context, options: run.Options): Promi
     accessKey: {
       address: entry.address,
       expiresAt: Authorization.iso(entry.expiresAt),
-      limits: [...entry.limits],
+      limits: [...(entry.limits ?? [])],
       name: entry.name,
     },
     account: entry.account,

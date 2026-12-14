@@ -282,24 +282,28 @@ describe('request', () => {
     expect(run.exitCode).toBe(4)
     expect(failure(run)).toMatchObject({
       code: 'E_LIMIT_EXCEEDED',
-      cta: {
-        commands: [
-          {
-            command: `tempo request --max-spend 20 ${server.url('/charge/expensive')}`,
-            description: 'Allow a payment of 20',
-          },
-        ],
-      },
       message:
         'The charge costs 20, more than the spending cap of 10. To allow it, run the command again with --max-spend 20.',
     })
   })
 
-  test('quotes a URL with shell syntax in the command that raises the cap', async () => {
-    const url = server.url('/charge/expensive?a=1;b=$(id)')
-    const run = await Cli.run(['request', url], { home: Env.home() })
-
-    expect(failure(run).cta.commands[0].command).toBe(`tempo request --max-spend 20 '${url}'`)
+  test('does not suggest a different paid request when the charge exceeds the cap', async () => {
+    const run = await Cli.run(
+      [
+        'request',
+        '--data',
+        'a=1',
+        '--bearer',
+        'private-value',
+        '--payment-intent',
+        'charge',
+        server.url('/charge/expensive'),
+      ],
+      { home: Env.home() },
+    )
+    expect(failure(run).code).toBe('E_LIMIT_EXCEEDED')
+    expect(failure(run).cta).toBeUndefined()
+    expect(run.stderr).not.toContain('private-value')
   })
 
   test('TEMPO_MAX_SPEND and --max-spend set the cap', async () => {
@@ -383,6 +387,29 @@ describe('request', () => {
       `The private key ${payer} holds 0 USDC on base, less than the 0.01 USDC of the payment. Send USDC on base to ${payer}, then try again, or run the command again with --funding auto.`,
     )
     expect(failure(run).cta.commands[0].command).toContain('tempo request --funding auto')
+  })
+
+  test('keeps the payment and bridge limits in the funding command', async () => {
+    const url = server.url('/evm')
+    const run = await Cli.run(
+      [
+        'request',
+        '--private-key',
+        generatePrivateKey(),
+        '--max-spend',
+        '0.01',
+        '--max-funding-spend',
+        '0.03',
+        '--max-slippage-bps',
+        '0',
+        url,
+      ],
+      { home: Env.home() },
+    )
+
+    expect(failure(run).cta.commands[0].command).toBe(
+      `tempo request --funding auto --max-spend 0.01 --max-funding-spend 0.03 --max-slippage-bps 0 --payment-network base ${url}`,
+    )
   })
 
   test('fails with E_PAYMENT_OUTCOME_UNKNOWN when a paid EVM request gets no response', async () => {
@@ -519,6 +546,59 @@ describe('request', () => {
       status: 200,
     })
     expect(JSON.stringify(Fs.readdirSync(home))).not.toContain('id')
+  })
+
+  test.each(['fail', 'drop'])('does not reopen a paid session after /session/%s', async (path) => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    // Register the access key before opening the channel.
+    const charge = await Cli.run(['request', server.url('/charge')], { home })
+    expect(charge.exitCode, charge.stderr).toBe(0)
+    const args = ['request', '--max-spend', '0.02']
+    const first = await Cli.run([...args, server.url('/session')], { home })
+    expect(first.exitCode, first.stderr).toBe(0)
+
+    const before = server.sessionAttempts
+    const run = await Cli.run([...args, server.url(`/session/${path}`)], { home })
+    expect(server.sessionAttempts - before).toBe(2)
+    expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
+    const sessions = await Cli.run(['wallet', 'sessions', 'list'], { home })
+    expect(sessions.json.sessions).toMatchObject([{ spent: '0.02' }])
+  })
+
+  test('closing a session preserves a voucher signed during confirmation', async () => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    const charge = await Cli.run(['request', server.url('/charge')], { home })
+    expect(charge.exitCode, charge.stderr).toBe(0)
+    const args = ['request', '--max-spend', '1', server.url('/session')]
+    const first = await Cli.run(args, { home })
+    expect(first.exitCode, first.stderr).toBe(0)
+    const close = Cli.start(['wallet', 'sessions', 'close', '--all'], { home, tty: true })
+    await close.waitFor(/cannot be undone/)
+    const second = await Cli.run(args, { home })
+    expect(second.exitCode, second.stderr).toBe(0)
+    close.input('y\n')
+    const result = await close.done
+    expect(result.exitCode, result.stdout).toBe(0)
+    const after = await Cli.run(['wallet', 'sessions', 'list'], { home })
+    expect(after.json.sessions, result.stdout).toMatchObject([{ spent: '0.02', status: 'closing' }])
+  })
+
+  test('closes a session with Payment-Authorization when the service requires it', async () => {
+    const home = Env.home()
+    await Users.localAccount(home)
+    const charge = await Cli.run(['request', server.url('/charge')], { home })
+    expect(charge.exitCode, charge.stderr).toBe(0)
+    const first = await Cli.run(['request', '--max-spend', '1', server.url('/session/auth')], {
+      home,
+    })
+    expect(first.exitCode, first.stderr).toBe(0)
+    const close = await Cli.run(
+      ['wallet', 'sessions', 'close', '--all', '--cooperative', '--yes'],
+      { home },
+    )
+    expect(close.json).toMatchObject({ closed: 1, failed: 0 })
   })
 
   test('--private-key closes its session after the request, since no later run holds its access key', async () => {
@@ -743,6 +823,18 @@ describe('request guards', () => {
     })
 
     expect(failure(run)).toMatchObject({ code: 'E_PAYMENT_OUTCOME_UNKNOWN', retryable: false })
+  })
+
+  test('sends only one credential when the merchant returns another charge', async () => {
+    const privateKey = generatePrivateKey()
+    await Chain.fund(privateKeyToAccount(privateKey).address)
+    const run = await Cli.run(
+      ['request', '--private-key', privateKey, '--max-spend', '0.01', server.url('/charge/repeat')],
+      { home: Env.home() },
+    )
+
+    expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
+    expect(server.repeated).toBe(1)
   })
 
   test('strips terminal escape sequences from a refusal that quotes the server', async () => {

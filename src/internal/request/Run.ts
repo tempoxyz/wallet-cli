@@ -43,6 +43,13 @@ export async function execute(options: execute.Options) {
     replay = undefined
     const response = await (async () => {
       if (held) return held
+      // The session manager can probe again to replace a failed channel. The service may
+      // still settle the first voucher. Only signed channel operations can follow the replay.
+      if (selected?.intent === 'session' && !paid(init))
+        throw Errors.from(
+          'E_PAYMENT_OUTCOME_UNKNOWN',
+          'The session payment may have completed. Check with the service before you try again.',
+        )
       // A paid request carries a credential, which stays on the origin that asked for it.
       if (typeof input === 'string' || input instanceof URL)
         return (
@@ -268,14 +275,6 @@ export async function execute(options: execute.Options) {
     throw Errors.from(
       'E_LIMIT_EXCEEDED',
       `The ${offer.intent} costs ${Tokens.format(amount)}, more than the spending cap of ${cap.value}. To allow it, run the command again with --max-spend ${Tokens.format(amount)}.`,
-      {
-        cta: [
-          {
-            command: `tempo request --max-spend ${Tokens.format(amount)} ${Process.quote(url)}`,
-            description: `Allow a payment of ${Tokens.format(amount)}`,
-          },
-        ],
-      },
     )
 
   // A free charge signs a proof for the challenge's realm, so only the realm's own origin may ask.
@@ -435,14 +434,6 @@ export async function execute(options: execute.Options) {
       throw Errors.from(
         'E_LIMIT_EXCEEDED',
         `The charge costs ${usdc(offer.amount)} USDC on ${destination.name}, more than the spending cap of ${cap.value}. To allow it, run the command again with --max-spend ${usdc(offer.amount)}.`,
-        {
-          cta: [
-            {
-              command: `tempo request --max-spend ${usdc(offer.amount)} ${Process.quote(url)}`,
-              description: `Allow a payment of ${usdc(offer.amount)}`,
-            },
-          ],
-        },
       )
 
     const found = (await payer(true))!
@@ -458,19 +449,23 @@ export async function execute(options: execute.Options) {
     const config = Config.read({ env })
     const mode =
       flags.funding ?? Config.parse('funding', Config.effective('funding', { config, env }).value)
-    if (held < offer.amount && mode !== 'auto')
+    if (held < offer.amount && mode !== 'auto') {
+      const Bridge = await import('../Bridge.ts')
+      const limit = Bridge.limit({ flag: flags.maxFundingSpend, maxSpend: cap.value })
+      const slippage = Bridge.slippage(flags.maxSlippageBps)
       throw Errors.from(
         'E_INSUFFICIENT_FUNDS',
         `The ${found.source === 'wallet' ? 'remote payer' : 'private key'} ${found.address} holds ${usdc(held)} USDC on ${destination.name}, less than the ${usdc(offer.amount)} USDC of the payment. Send USDC on ${destination.name} to ${found.address}, then try again, or run the command again with --funding auto.`,
         {
           cta: [
             {
-              command: `tempo request --funding auto ${Process.quote(url)}`,
+              command: `tempo request --funding auto --max-spend ${cap.value} --max-funding-spend ${usdc(limit)} --max-slippage-bps ${slippage} --payment-network ${Process.quote(destination.name)} ${Process.quote(url)}`,
               description: 'Bridge the USDC from Tempo',
             },
           ],
         },
       )
+    }
     // The request that the payment pays for. Its fingerprint keys the attempt of its bridge.
     const request = {
       body: typeof init.body === 'string' ? init.body : JSON.stringify(flags.form ?? null),
@@ -537,10 +532,16 @@ export async function execute(options: execute.Options) {
     // The attempt keeps the bridged USDC for a rerun of the same request.
     timedOut(funding !== undefined)
     log(`Paying ${usdc(offer.amount)} USDC on ${destination.name} at ${new URL(url).origin}`)
-    // The server holds the signed payment, so the bridged USDC counts as spent.
-    const response = await Evm.pay(found.account, { fetch, init: init, offer, url }).finally(() => {
-      funding?.settled()
-      earlier?.settled()
+    const response = await Evm.pay(found.account, {
+      // Only dispatch can give the service a signed payment. A failed signature leaves the attempt.
+      fetch: (input, init) =>
+        fetch(input, init).finally(() => {
+          funding?.settled()
+          earlier?.settled()
+        }),
+      init,
+      offer,
+      url,
     })
     const payment = response.ok
       ? {
