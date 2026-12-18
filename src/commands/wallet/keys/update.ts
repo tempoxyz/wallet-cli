@@ -1,7 +1,8 @@
 /**
- * `tempo wallet keys update`: changes the spending limits of a named access key. Tempo ID changes
+ * `tempo wallet keys update`: replaces the spending limits of a named access key. Tempo ID changes
  * limits only on a page, so the user approves a new access key of the same name with the new
- * limits on the device page, and the old one never signs again from this machine.
+ * limits on the device page, and the old one never signs again from this machine. The new access
+ * key has only the limits of `--limit`, and cannot spend a token that `--limit` does not name.
  * @module
  */
 import { Cli, z } from 'incur'
@@ -13,7 +14,6 @@ import * as Human from '../../../internal/Human.ts'
 import * as Keys from '../../../internal/Keys.ts'
 import * as Login from '../../../internal/Login.ts'
 import * as Output from '../../../internal/Output.ts'
-import * as Tokens from '../../../internal/Tokens.ts'
 
 export default Cli.command({
   args: z.object({ name: z.string().describe('The access key name, as `keys list` shows it') }),
@@ -32,7 +32,7 @@ export default Cli.command({
       .array(z.string())
       .min(1)
       .describe(
-        "The new limit, <amount>:<token>[/<period>], such as 20:USDC.e. It replaces that token's limit. Repeat for more tokens",
+        'The new limit, <amount>:<token>[/<period>], such as 20:USDC.e. The limits replace all limits of the access key. Repeat for more tokens',
       ),
   }),
   output: Output.replaced,
@@ -44,20 +44,10 @@ export default Cli.command({
     const accounts = await context.accounts()
     const entry = await Keys.get(accounts.config.store as never, { name: c.args.name })
 
-    const updates = await Promise.all(
-      c.options.limit.map(async (value) => ({
-        token: (await Tokens.resolve(context.network, Keys.parseLimit(value).token)).address,
-        value,
-      })),
-    )
-    const kept = (entry.limits ?? [])
-      .filter((limit) => !updates.some((update) => update.token === limit.token))
-      .map((limit) => `${limit.limit}:${limit.token}${limit.period ? `/${limit.period}` : ''}`)
-
     const result = await Device.replace(context, {
       entry,
       expiry: c.options.expiry,
-      limits: [...kept, ...updates.map((update) => update.value)],
+      limits: c.options.limit,
       onCode,
     })
     return { ...result, network: context.network.name }

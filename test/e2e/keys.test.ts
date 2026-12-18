@@ -313,6 +313,20 @@ describe('keys update', () => {
     expect(send.exitCode, send.stdout + send.stderr).toBe(0)
   })
 
+  test('replaces all limits, and drops the limit of a token that --limit does not name', async () => {
+    await create('agent', ['--limit', '100:pathUSD'])
+    const running = Cli.start(
+      ['wallet', 'keys', 'update', 'agent', '--limit', '2:alphaUSD', '--no-browser'],
+      { home },
+    )
+    await Users.approveCode(running, { name: 'update-other-token', user: login.user })
+    const run = await running.done
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(run.json.limits).toEqual([{ limit: '2', symbol: 'alphaUSD', token: expect.any(String) }])
+    expect((await entry('agent')).limits).toHaveLength(1)
+  })
+
   test('refuses an access key whose private key an agent elsewhere holds', async () => {
     const before = await entry('remote')
     const run = await Cli.run(['wallet', 'keys', 'update', 'remote', '--limit', '2:pathUSD'], {
