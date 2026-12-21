@@ -53,7 +53,8 @@ Fs.mkdirSync(output, { recursive: true })
 for (const name of packages)
   for (const suffix of suffixes) {
     const file = Path.join(output, `${name}-${suffix}`)
-    // Ahead-of-time code links against the host's C library, so a musl host keeps the glibc runtime.
+    // On a musl host, Bun compiles ahead of time for musl even for a glibc target. Keep bytecode with
+    // the glibc runtime there.
     const native = suffix === host() && !musl()
     // Bun downloads missing targets outside pnpm. Require the runtime of the lockfile instead.
     const runtime = targets[suffix].replace('-arm64', '-aarch64')
@@ -91,11 +92,11 @@ function host(): keyof typeof targets {
   return `${os}-${cpu}`
 }
 
+/** Returns whether this process runs on musl. A glibc process reports its glibc version. */
 function musl() {
-  return (
-    process.platform === 'linux' &&
-    Fs.readdirSync('/lib').some((file) => file.startsWith('ld-musl-'))
-  )
+  if (process.platform !== 'linux') return false
+  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
+  return !report.header?.glibcVersionRuntime
 }
 
 function run(command: string, args: readonly string[]) {
