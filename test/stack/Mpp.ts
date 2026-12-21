@@ -33,6 +33,8 @@ export type Server = {
   readonly repeated: number
   /** Number of requests to the session endpoints that fail after payment. */
   readonly sessionAttempts: number
+  /** Number of credentials that the session endpoints that fail after payment received. */
+  readonly sessionCredentials: number
   /** The URL of `path` on the server. */
   url: (path: string) => string
 }
@@ -177,6 +179,7 @@ export async function start(): Promise<Server> {
 
   let repeated = 0
   let sessionAttempts = 0
+  let sessionCredentials = 0
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const origin = url.origin
@@ -538,6 +541,7 @@ export async function start(): Promise<Server> {
       if (request.url === '/session/drop' || request.url === '/session/fail') {
         sessionAttempts++
         if (request.headers.authorization || request.headers['payment-authorization']) {
+          sessionCredentials++
           if (request.url === '/session/drop') response.destroy()
           else response.writeHead(500).end()
           return
@@ -586,6 +590,9 @@ export async function start(): Promise<Server> {
     },
     get sessionAttempts() {
       return sessionAttempts
+    },
+    get sessionCredentials() {
+      return sessionCredentials
     },
     url: (path) => `${origin}${path}`,
   }
