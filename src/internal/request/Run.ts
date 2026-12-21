@@ -29,6 +29,17 @@ function paid(init: RequestInit | undefined) {
   )
 }
 
+/**
+ * Returns `init` for a request that carries a credential: in `Authorization` or
+ * `Payment-Authorization` for MPP, or in `PAYMENT-SIGNATURE` for x402. Bun's fetch sends a GET
+ * again when a reused connection closes before the response. A new connection for each credential
+ * makes sure that a dropped connection never sends the credential a second time.
+ */
+function once(init: RequestInit | undefined): RequestInit {
+  const credential = paid(init) || new Headers(init?.headers).has('payment-signature')
+  return credential ? { ...init, keepalive: false } : (init ?? {})
+}
+
 /** Runs the request of `url` with `options`. */
 export async function execute(options: execute.Options) {
   const { flags } = options
@@ -55,7 +66,7 @@ export async function execute(options: execute.Options) {
         return (
           await Fetch.send(input.toString(), {
             follow: Boolean(flags.location),
-            init: init ?? {},
+            init: once(init),
             sameOriginOnly: true,
           }).catch((error: unknown) => {
             // The server can settle a credential that it received, although no response came, so
@@ -67,7 +78,7 @@ export async function execute(options: execute.Options) {
             )
           })
         ).response
-      return globalThis.fetch(input, { ...init, redirect: 'manual' })
+      return globalThis.fetch(input, { ...once(init), redirect: 'manual' })
     })()
     // mppx reads an event stream by its content type, so a later stream response replaces an
     // earlier paid response that the SDK did not stream.
