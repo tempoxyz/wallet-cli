@@ -6,8 +6,11 @@
  * Usage: `node scripts/binary.ts [--package tempo-wallet|tempo-request]... [--suffix linux-amd64]...
  * [--output artifacts]`. Defaults to both packages, the host suffix, and `artifacts/`.
  *
- * Bytecode halves the startup time. Each bin routes its commands itself, so the build embeds no
- * route manifest. Splitting keeps each command's graph in a chunk that loads only when argv reaches it.
+ * Bun compiles the host suffix ahead of time to machine code, which starts faster, uses less CPU,
+ * and is smaller than bytecode. Bun cannot compile another platform ahead of time, so other suffixes
+ * get bytecode. The release builds each suffix on its own runner. Each bin routes its commands
+ * itself, so the build embeds no route manifest. Splitting keeps each command's graph in a chunk
+ * that loads only when argv reaches it.
  * @module
  */
 import * as ChildProcess from 'node:child_process'
@@ -50,6 +53,8 @@ Fs.mkdirSync(output, { recursive: true })
 for (const name of packages)
   for (const suffix of suffixes) {
     const file = Path.join(output, `${name}-${suffix}`)
+    // Ahead-of-time code links against the host's C library, so a musl host keeps the glibc runtime.
+    const native = suffix === host() && !musl()
     // Bun downloads missing targets outside pnpm. Require the runtime of the lockfile instead.
     const runtime = targets[suffix].replace('-arm64', '-aarch64')
     const target = Path.join(root, 'node_modules', '@oven', runtime, 'bin', 'bun')
@@ -58,7 +63,7 @@ for (const name of packages)
       suffix === host() && process.arch === 'arm64' && !Fs.existsSync(target)
         ? Path.join(root, 'node_modules', 'bun', 'bin', 'bun.exe')
         : target
-    Fs.accessSync(executable, Fs.constants.X_OK)
+    if (!native) Fs.accessSync(executable, Fs.constants.X_OK)
     run('bun', [
       'build',
       entries[name],
@@ -66,12 +71,12 @@ for (const name of packages)
       // A `.env` or `bunfig.toml` in the working directory must not set the CLI's environment, such as TEMPO_MAX_SPEND.
       '--no-compile-autoload-dotenv',
       '--no-compile-autoload-bunfig',
-      '--bytecode',
+      // The ahead-of-time compiler embeds its own runtime, which leaves out the JIT compilers.
+      ...(native ? ['--aot'] : ['--bytecode', `--compile-executable-path=${executable}`]),
       '--format=esm',
       '--minify',
       // Each chunk loads when imported, so `--version` skips the bundle of every command.
       '--splitting',
-      `--compile-executable-path=${executable}`,
       `--target=${targets[suffix]}`,
       `--outfile=${file}`,
     ])
@@ -84,6 +89,13 @@ function host(): keyof typeof targets {
   const os = process.platform === 'darwin' ? 'darwin' : 'linux'
   const cpu = process.arch === 'arm64' ? 'arm64' : 'amd64'
   return `${os}-${cpu}`
+}
+
+function musl() {
+  return (
+    process.platform === 'linux' &&
+    Fs.readdirSync('/lib').some((file) => file.startsWith('ld-musl-'))
+  )
 }
 
 function run(command: string, args: readonly string[]) {

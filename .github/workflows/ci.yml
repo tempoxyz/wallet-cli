@@ -92,12 +92,14 @@ jobs:
         run: pnpm check:types
 
   tests:
-    name: Tests (${{ matrix.shard }}/3)
+    name: Tests (${{ matrix.runtime }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     strategy:
       # Let every shard finish so one run reports all failing tests, as the single job did.
       fail-fast: false
       matrix:
+        # `binary` runs the suite against the standalone binaries that the launcher installs.
+        runtime: [binary, source]
         shard: [1, 2, 3]
     permissions:
       contents: read
@@ -131,6 +133,14 @@ jobs:
 
       - name: Install Chromium
         run: pnpm exec playwright install chromium
+
+      # Bun compiles the runner's binaries ahead of time, as the release does.
+      - name: Build binaries
+        if: matrix.runtime == 'binary'
+        run: |
+          pnpm binary --output artifacts
+          echo "TEMPO_REQUEST_BIN=$PWD/artifacts/tempo-request-linux-amd64" >> "$GITHUB_ENV"
+          echo "TEMPO_WALLET_BIN=$PWD/artifacts/tempo-wallet-linux-amd64" >> "$GITHUB_ENV"
 
       # Each shard starts its own local stack in the suite's global setup.
       - name: Run tests
