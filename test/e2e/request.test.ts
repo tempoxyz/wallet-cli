@@ -540,9 +540,11 @@ describe('request', () => {
     const first = await Cli.run([...args, server.url('/session')], { home })
     expect(first.exitCode, first.stderr).toBe(0)
 
-    const before = server.sessionAttempts
+    const before = { attempts: server.sessionAttempts, credentials: server.sessionCredentials }
     const run = await Cli.run([...args, server.url(`/session/${path}`)], { home })
-    expect(server.sessionAttempts - before).toBe(2)
+    expect(server.sessionAttempts - before.attempts).toBe(2)
+    // Bun's fetch sends a GET again when a reused connection drops. The binaries run on Bun.
+    expect(server.sessionCredentials - before.credentials).toBe(1)
     expect(failure(run).code).toBe('E_PAYMENT_OUTCOME_UNKNOWN')
     const sessions = await Cli.run(['wallet', 'sessions', 'list'], { home })
     expect(sessions.json.sessions).toMatchObject([{ spent: '0.02' }])

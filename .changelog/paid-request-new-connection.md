@@ -2,4 +2,4 @@
 tempo-request: patch
 ---
 
-A paid request opens a new connection. If the server drops the connection before the response, the standalone binary does not send the payment credential again.
+Fixed the standalone binary to send each paid request on a new connection, so a dropped connection never receives the payment credential twice.
