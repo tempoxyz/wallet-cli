@@ -49,11 +49,14 @@ export async function localAccount(home: string) {
   await Chain.fund(privateKeyToAccount(privateKey).address)
 }
 
-/** Returns a new user with a unique email address, whose first Tempo Account `owner` creates. */
+/**
+ * Returns a new user with a unique email address, whose first Tempo Account `owner` creates. Its
+ * passkey owns it by default.
+ */
 export function create(options: { owner?: Device.User['owner'] } = {}): Device.User {
   return {
     email: `wallet-${crypto.randomUUID().slice(0, 8)}@example.org`,
-    owner: options.owner ?? 'server',
+    owner: options.owner ?? 'passkey',
   }
 }
 

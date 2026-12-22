@@ -11,7 +11,7 @@ import * as Fs from 'node:fs'
 import * as Os from 'node:os'
 import * as Path from 'node:path'
 import * as Util from 'node:util'
-import { type BrowserContext, type CDPSession, chromium, type Locator, type Page } from 'playwright'
+import { type CDPSession, chromium, type Locator, type Page } from 'playwright'
 import * as Apps from './Apps.ts'
 import * as TempoId from './TempoId.ts'
 
@@ -29,12 +29,10 @@ export type User = {
    * The owner of the user's first Tempo Account. `passkey`, the default, creates a passkey on the
    * virtual authenticator at the user's first sign-in to `Apps.wallet`, as wallet.tempo's users
    * hold. On the stack's chain, that account is a root account, which the device page offers to
-   * upgrade to a configurable account. `server` creates an
-   * account that Tempo ID's own secp256k1 owner signs for, on the stack's chain, before the device
-   * page opens. `none` creates no account before the device page, whose Approve of a claim
-   * creates the passkey that owns the claimed account.
+   * upgrade to a configurable account. `none` creates no account before the device page, whose
+   * Approve of a claim creates the passkey that owns the claimed account.
    */
-  owner?: 'none' | 'passkey' | 'server' | undefined
+  owner?: 'none' | 'passkey' | undefined
 }
 
 /** A deterministic user for manual runs, and the default of the CLI form. */
@@ -198,12 +196,10 @@ export async function approve(options: approve.Options): Promise<approve.ReturnT
   }
 
   try {
-    const owner = user.owner ?? 'passkey'
-    if (owner === 'server') await serverAccount(context, { origin, user })
     // `tempo-cli` creates no first account, so a passkey user signs in to wallet.tempo's stand-in
     // first, whose sign-in creates a passkey account for a user who holds none. A returning user only
     // signs in. The app's redirect back to Tempo ID's own page ends the step.
-    else if (owner === 'passkey')
+    if ((user.owner ?? 'passkey') === 'passkey')
       await drive(signUpUrl(origin), async () => {
         const current = new URL(page.url())
         if (
@@ -407,38 +403,6 @@ async function attach(page: Page, file: string) {
   }
 }
 
-/**
- * Signs `user` in through Tempo ID's API with the cookies of `context`, and creates a first account
- * on the stack's chain that Tempo ID's secp256k1 owner signs for, unless the user holds one.
- */
-async function serverAccount(context: BrowserContext, options: { origin: string; user: User }) {
-  const { origin, user } = options
-  const headers = { origin }
-  const previous = await TempoId.code(user.email)
-  const sent = await context.request.post(`${origin}/v1/auth/code`, {
-    data: { email: user.email },
-    headers,
-  })
-  if (!sent.ok())
-    throw new Error(`Sending a code failed with ${sent.status()}: ${await sent.text()}`)
-  const verified = await context.request.post(`${origin}/v1/auth/code/verify`, {
-    data: {
-      account: { chain: TempoId.chainName },
-      code: await TempoId.nextCode(user.email, previous),
-      email: user.email,
-    },
-    headers,
-  })
-  if (!verified.ok())
-    throw new Error(`Signing in failed with ${verified.status()}: ${await verified.text()}`)
-  const created = await context.request.post(`${origin}/v1/account`, {
-    data: { chain: TempoId.chainName },
-    headers,
-  })
-  if (!created.ok())
-    throw new Error(`Creating the account failed with ${created.status()}: ${await created.text()}`)
-}
-
 if (import.meta.main) {
   const { positionals, values } = Util.parseArgs({
     allowPositionals: true,
@@ -446,7 +410,6 @@ if (import.meta.main) {
       dir: { type: 'string' },
       email: { type: 'string' },
       headed: { type: 'boolean' },
-      owner: { type: 'string' },
       scopes: { type: 'string' },
       'sign-in': { type: 'string' },
     },
@@ -454,7 +417,7 @@ if (import.meta.main) {
   const [decision, target] = positionals
   if ((decision !== 'approve' && decision !== 'deny') || !target)
     throw new Error(
-      'Usage: node test/stack/Device.ts approve|deny <verification_uri_complete | user code> [--email <email>] [--owner passkey|server] [--scopes a,b] [--sign-in email|passkey] [--dir <dir>] [--headed]',
+      'Usage: node test/stack/Device.ts approve|deny <verification_uri_complete | user code> [--email <email>] [--scopes a,b] [--sign-in email|passkey] [--dir <dir>] [--headed]',
     )
   const dir =
     values.dir ?? Path.resolve('.amp', 'device', new Date().toISOString().replaceAll(':', '-'))
@@ -466,7 +429,6 @@ if (import.meta.main) {
     signIn: values['sign-in'] as approve.Options['signIn'],
     user: {
       email: values.email ?? defaultUser.email,
-      owner: values.owner as User['owner'],
     },
     ...(/^https?:/.test(target) ? { verificationUri: target } : { userCode: target }),
   })
