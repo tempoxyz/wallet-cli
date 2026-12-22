@@ -189,7 +189,7 @@ async function login() {
   })
   await Device.approve({
     dir: Fs.mkdtempSync(Path.join(Os.tmpdir(), 'tempo-uphill-device-')),
-    user: { email: `uphill-${crypto.randomUUID().slice(0, 8)}@example.org`, owner: 'server' },
+    user: { email: `uphill-${crypto.randomUUID().slice(0, 8)}@example.org` },
     verificationUri: url,
   })
   await closed
