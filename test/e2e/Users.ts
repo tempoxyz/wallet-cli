@@ -15,6 +15,7 @@ import { Addresses, Scopes, Selectors } from 'viem/tempo'
 
 import * as Chain from '../stack/Chain.ts'
 import * as Device from '../stack/Device.ts'
+import * as Stack from '../stack/Stack.ts'
 import * as Cli from './Cli.ts'
 import * as Env from './Env.ts'
 import * as Proof from './Proof.ts'
@@ -75,8 +76,9 @@ export async function approveCode(running: Cli.Running, options: approveCode.Opt
   const [, url] = await running.waitFor(/Open (\S+)/)
   return Device.approve({
     ...(options.decision ? { decision: options.decision } : {}),
-    ...(options.upgrade === false ? { upgrade: false } : {}),
     dir: evidence(options.name ?? 'approve'),
+    // Without a Tempo API, the `id` stack cannot sponsor the upgrade of a passkey's root account.
+    upgrade: options.upgrade ?? Stack.mode !== 'id',
     user: options.user,
     verificationUri: url as string,
   })
@@ -86,7 +88,7 @@ export declare namespace approveCode {
   type Options = {
     decision?: 'approve' | 'deny' | undefined
     name?: string | undefined
-    /** Whether to take the device page's upgrade step. Defaults to `true`. */
+    /** Whether to take the device page's upgrade step. Defaults to `true`, except on the `id` stack. */
     upgrade?: boolean | undefined
     user: Device.User
   }
@@ -130,7 +132,7 @@ export declare namespace login {
     home: string
     /** The login key's name. Defaults to `laptop`. */
     name?: string | undefined
-    /** Whether to take the device page's upgrade step. Defaults to `true`. */
+    /** Whether to take the device page's upgrade step. Defaults to `true`, except on the `id` stack. */
     upgrade?: boolean | undefined
     user?: Device.User | undefined
   }
