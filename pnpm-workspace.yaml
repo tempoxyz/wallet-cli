@@ -1,23 +1,23 @@
 catalog:
-  '@oven/bun-darwin-aarch64': 1.4.4
-  '@oven/bun-darwin-x64-baseline': 1.4.4
-  '@oven/bun-linux-aarch64': 1.4.4
-  '@oven/bun-linux-x64-baseline': 1.4.4
-  '@types/node': 26.5.1
-  accounts: 1.32.20261209220841
-  bun: 1.4.4
+  '@oven/bun-darwin-aarch64': 1.4.5
+  '@oven/bun-darwin-x64-baseline': 1.4.5
+  '@oven/bun-linux-aarch64': 1.4.5
+  '@oven/bun-linux-x64-baseline': 1.4.5
+  '@types/node': 26.6.12
+  accounts: 1.36.20261214054635
+  bun: 1.4.5
   incur: 0.12.1
   machine-fetch: 0.6.0
-  mppx: 0.22.8
-  ox: 1.9.3
-  playwright: 1.65.2
+  mppx: 0.22.14
+  ox: 1.10.4
+  playwright: 1.66.0
   prool: 0.3.0
   qr: 0.7.2
   testcontainers: 12.2.2
   typescript: 7.0.2
   uphill: 0.0.14
-  viem: 2.58.10
-  vite-plus: 1.9.0
+  viem: 2.58.13
+  vite-plus: 1.10.0
   zile: 0.0.31
 
 allowBuilds:
