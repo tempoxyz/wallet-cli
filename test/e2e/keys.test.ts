@@ -4,6 +4,12 @@
  * access key is approved on the real device page.
  * @module
  */
+import * as Fs from 'node:fs'
+import * as Http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import * as Path from 'node:path'
+import { Readable } from 'node:stream'
+
 import { privateKeyToAccount } from 'viem/accounts'
 
 import * as Cli from './Cli.ts'
@@ -432,6 +438,71 @@ describe('keys refresh', () => {
     expect(await entry('laptop')).toMatchObject({ address: before.address })
     const send = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], { home })
     expect(send.exitCode, send.stderr).toBe(0)
+  })
+
+  test('refuses another account that Tempo ID lets approve, and keeps the login', async () => {
+    // The device page refuses other accounts, so a proxy drops the account that the grant names,
+    // and the approval of another account reaches the CLI's own check.
+    const url = Env.stack()!.TEMPO_ID_URL!
+    const proxy = Http.createServer(async (request, response) => {
+      const body = new URLSearchParams(
+        await new Response(Readable.toWeb(request) as ReadableStream).text(),
+      )
+      const grant = body.get('key_authorization')
+      if (grant) {
+        const named = JSON.parse(Buffer.from(grant, 'base64url').toString())
+        delete named.account
+        body.set('key_authorization', Buffer.from(JSON.stringify(named)).toString('base64url'))
+      }
+      const answer = await fetch(new URL(request.url!, url), {
+        body: request.method === 'POST' ? body : null,
+        method: request.method!,
+      })
+      response.writeHead(answer.status, { 'content-type': 'application/json' })
+      response.end(await answer.text())
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = proxy.address() as AddressInfo
+      // The store keeps a session for each origin of Tempo ID, so the login uses the proxy too.
+      const options = { env: { TEMPO_ID_URL: `http://127.0.0.1:${port}` }, home: Env.home() }
+      const { account, run: first } = await Users.login({ ...options, fund: false })
+      const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], options)
+      await Users.approveCode(running, { name: 'refresh-unnamed', user: Users.create() })
+      const run = await running.done
+
+      expect(run.exitCode, run.stdout + run.stderr).toBe(2)
+      expect(run.json).toMatchObject({ code: 'E_USAGE' })
+      expect(run.json.message).toContain(`not for ${account}, the account of this login.`)
+      expect(run.json.cta.commands[0].command).toBe('tempo wallet login --force --network local')
+      const whoami = await Cli.run(['wallet', 'whoami'], options)
+      expect(whoami.json).toMatchObject({
+        account,
+        key: { address: first.json.accessKey.address, name: 'laptop' },
+      })
+    } finally {
+      proxy.close()
+    }
+  })
+
+  test("keeps the session's account when the saved login key names another account", async () => {
+    // Another Tempo CLI can replace the session in the store, and leave this CLI's login key there.
+    const own = Env.home()
+    const { account, user } = await Users.login({ fund: false, home: own })
+    const file = Path.join(own, 'id', 'store.local.json')
+    const store = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    store['tempo-wallet:keys'].value[0].account = recipient
+    Fs.writeFileSync(file, JSON.stringify(store))
+
+    const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], { home: own })
+    await Users.approveCode(running, { name: 'refresh-stale', user })
+    const run = await running.done
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    const whoami = await Cli.run(['wallet', 'whoami'], { home: own })
+    expect(whoami.json).toMatchObject({ account, key: { address: run.json.address } })
+    const saved = JSON.parse(Fs.readFileSync(file, 'utf8'))['tempo-wallet:keys'].value
+    expect(saved).toMatchObject([{ account, address: run.json.address, kind: 'login' }])
   })
 })
 

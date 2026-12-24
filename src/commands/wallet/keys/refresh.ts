@@ -33,14 +33,19 @@ export default Cli.command({
   async run(c) {
     const onCode = Login.onCode({ browser: c.options.browser })
     const context = Context.from(c, { onCode })
-    await Context.session(context)
+    const session = await Context.session(context)
     const accounts = await context.accounts()
     const store = accounts.config.store as never
     const login = c.args.name ? undefined : await Keys.login(store)
     // A session without a saved login key, such as one of another Tempo CLI, names none.
     const entry = login ?? (await Keys.get(store, { name: c.args.name ?? 'login' }))
 
-    const result = await Device.replace(context, { entry, expiry: c.options.expiry, onCode })
+    const result = await Device.replace(context, {
+      account: Context.account(session),
+      entry,
+      expiry: c.options.expiry,
+      onCode,
+    })
     return { ...result, network: context.network.name }
   },
 })
