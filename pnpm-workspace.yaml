@@ -1,11 +1,11 @@
 catalog:
-  '@oven/bun-darwin-aarch64': 1.4.4
-  '@oven/bun-darwin-x64-baseline': 1.4.4
-  '@oven/bun-linux-aarch64': 1.4.4
-  '@oven/bun-linux-x64-baseline': 1.4.4
+  '@oven/bun-darwin-aarch64': 1.5.0
+  '@oven/bun-darwin-x64-baseline': 1.5.0
+  '@oven/bun-linux-aarch64': 1.5.0
+  '@oven/bun-linux-x64-baseline': 1.5.0
   '@types/node': 26.5.1
   accounts: 1.32.20261209220841
-  bun: 1.4.4
+  bun: 1.5.0
   incur: 0.12.1
   machine-fetch: 0.6.0
   mppx: 0.22.8
