@@ -104,7 +104,7 @@ export async function login(options: login.Options) {
       options.name ?? 'laptop',
       ...(options.args ?? []),
     ],
-    { home: options.home },
+    { env: options.env, home: options.home },
   )
   await approveCode(running, {
     name: 'login',
@@ -122,6 +122,8 @@ export declare namespace login {
   type Options = {
     /** More arguments of `login`, such as `--limit`. */
     args?: readonly string[] | undefined
+    /** Variables beside the stack's, such as another `TEMPO_ID_URL`. */
+    env?: Cli.start.Options['env']
     /** Whether to fund the account from the faucet. Defaults to `true`. */
     fund?: boolean | undefined
     home: string

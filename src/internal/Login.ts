@@ -122,7 +122,10 @@ export function cancelPending(
 
 /**
  * Runs the device grant, waits for the approval, and saves the session and its login key as
- * `name`.
+ * `name`. With `account`, only that Tempo Account can approve, and a denial, an expiry, or an
+ * approval of another account keeps the current session and login key.
+ *
+ * @throws {Errors.CliError} With `E_USAGE` when the approval is for another account than `account`.
  */
 export async function run(context: Context.Context, options: run.Options): Promise<Result> {
   const accounts = await context.accounts()
@@ -148,12 +151,18 @@ export async function run(context: Context.Context, options: run.Options): Promi
     env: context.env,
   })
 
-  const session = await accounts.device
-    // Tempo ID's device page and connections page show the login key by `device`.
-    .signIn({ accessKey: request as never, device: options.name })
-    .catch(async (error: unknown) => {
-      throw await Errors.normalize(error)
-    })
+  const { account } = options
+  const session = await (
+    account
+      ? accounts.renewal.signIn({
+          account,
+          request: () => requestFor(accounts, { account, name: options.name, request }),
+        })
+      : // Tempo ID's device page and connections page show the login key by `device`.
+        accounts.device.signIn({ accessKey: request as never, device: options.name })
+  ).catch(async (error: unknown) => {
+    throw await Errors.normalize(error)
+  })
   if (!session.accessKey) throw Errors.from('E_RUNTIME', 'The login returned no access key.')
 
   const signed = Authorization.read(session.accessKey.keyAuthorization as never)
@@ -190,8 +199,50 @@ export async function run(context: Context.Context, options: run.Options): Promi
 
 export declare namespace run {
   type Options = Omit<Authorization.permissions.Options, 'env'> & {
+    /** The Tempo Account that must approve. Defaults to the account that the user selects. */
+    account?: `0x${string}` | undefined
     /** The login key's name. */
     name: string
+  }
+}
+
+/**
+ * Requests a session whose access key names `account`, so the device page offers no other account.
+ * Saves nothing.
+ */
+async function requestFor(accounts: TempoId.Instance, options: requestFor.Options) {
+  const [{ Account }, { Secp256k1 }] = await Promise.all([import('viem/tempo'), import('ox')])
+  const privateKey = Secp256k1.randomPrivateKey()
+  const authorization = await accounts.device.request({
+    accessKey: {
+      ...options.request,
+      account: Account.fromSecp256k1(privateKey, { access: options.account }),
+    } as never,
+    device: options.name,
+  })
+  if (!('accessKey' in authorization))
+    throw Errors.from('E_RUNTIME', 'The login returned no access key.')
+
+  // The store holds plain data, so the session leaves out the SDK's signer.
+  const { signer: _signer, ...session } = authorization
+  const { account, chainId, keyAuthorization } = session.accessKey
+  // The SDK returns no lifetime for a grant that expires earlier than requested. A renewal requests
+  // the lifetime again, so it counts from the granted expiry, as in the SDK's own sign-in.
+  const { expiresAt } = Authorization.read(keyAuthorization)
+  const lifetime =
+    session.accessKey.lifetime ??
+    (expiresAt ? expiresAt / 1000 - Math.floor(Date.now() / 1000) : undefined)
+  // The SDK returns no private key for an access key that the caller supplies.
+  return { ...session, accessKey: { account, chainId, keyAuthorization, lifetime, privateKey } }
+}
+
+declare namespace requestFor {
+  type Options = {
+    account: `0x${string}`
+    /** The name that the device page shows. */
+    name: string
+    /** The permissions to request. */
+    request: Authorization.Permissions
   }
 }
 

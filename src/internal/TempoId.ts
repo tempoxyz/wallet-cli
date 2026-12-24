@@ -6,9 +6,11 @@
  * @module
  */
 import * as Path from 'node:path'
+import * as Timers from 'node:timers/promises'
 
 import * as Config from './Config.ts'
-import type * as Network from './Network.ts'
+import * as Errors from './Errors.ts'
+import * as Network from './Network.ts'
 
 /** The device app that the CLI signs in as. `TEMPO_CLIENT_ID` replaces it, such as for a test app. */
 export const clientId = 'tempo-cli'
@@ -28,14 +30,19 @@ export function storePath(
  */
 export async function create(options: create.Options) {
   const { network } = options
-  const [{ Accounts, Store }, { device, local, viem }, { mpp }, { http, defineChain }, chains] =
-    await Promise.all([
-      import('accounts/lite'),
-      import('accounts/plugins'),
-      import('accounts/mpp'),
-      import('viem'),
-      import('viem/tempo/chains'),
-    ])
+  const [
+    { Accounts, Plugin, Store },
+    { device, local, viem },
+    { mpp },
+    { http, defineChain },
+    chains,
+  ] = await Promise.all([
+    import('accounts/lite'),
+    import('accounts/plugins'),
+    import('accounts/mpp'),
+    import('viem'),
+    import('viem/tempo/chains'),
+  ])
 
   const base =
     network.chainId === chains.tempo.id
@@ -77,6 +84,42 @@ export async function create(options: create.Options) {
       local(),
       viem({ chain, transport: submission ? tracked : transport }),
       mpp({ clientId: 'tempo-cli', ...options.mpp }),
+      Plugin.from({
+        actions: (context) => ({
+          /**
+           * Runs the device grant `request`, and saves its session only if its access key acts for
+           * `account`. A refused, denied, or expired grant keeps the current session.
+           */
+          async signIn(options: renewal.Options) {
+            const change = context.session.change({ signIn: true })
+            try {
+              const session = await options.request().catch(change.fail)
+              if (session.accessKey.account.toLowerCase() !== options.account.toLowerCase()) {
+                // No store holds the refused session. The SDK revokes its refresh token in the
+                // background, under the session's lock. The CLI exits after this refusal, so a run
+                // that takes the lock after the revocation waits for it.
+                context.session.discard(session)
+                await Timers.setImmediate()
+                await context.session.exclusive(async () => undefined)
+                const login = Network.command(network, 'login --force')
+                return await change.fail(
+                  Errors.usage(
+                    `The approval is for ${session.accessKey.account}, not for ${options.account}, the account of this login. The login key stays the same. Approve with the same account, or run \`tempo wallet ${login}\` to change it.`,
+                    {
+                      cta: [{ command: login, description: 'Log in to another account' }],
+                    },
+                  ),
+                )
+              }
+              await change.commit(session)
+              return session
+            } finally {
+              change.release()
+            }
+          },
+        }),
+        id: 'renewal',
+      }),
     ],
     store: options.store ?? Store.file(storePath(network, options.env)),
     url: network.idUrl,
@@ -106,6 +149,19 @@ export declare namespace create {
     verificationUri: string
     verificationUriComplete: string
   }
+}
+
+declare namespace renewal {
+  type Options = {
+    /** The Tempo Account that the new access key must act for. */
+    account: `0x${string}`
+    /** Requests the grant, and returns its session with the access key's private key. */
+    request: () => Promise<
+      import('accounts/lite').Session.TempoIdSession & { accessKey: AccessKey }
+    >
+  }
+
+  type AccessKey = NonNullable<import('accounts/lite').Session.TempoIdSession['accessKey']>
 }
 
 /** The instance that {@link create} returns. */

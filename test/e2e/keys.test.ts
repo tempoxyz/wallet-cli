@@ -4,6 +4,12 @@
  * access key is approved on the real device page.
  * @module
  */
+import * as Fs from 'node:fs'
+import * as Http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import * as Path from 'node:path'
+import { Readable } from 'node:stream'
+
 import { privateKeyToAccount } from 'viem/accounts'
 
 import * as Cli from './Cli.ts'
@@ -313,6 +319,28 @@ describe('keys update', () => {
     expect(send.exitCode, send.stdout + send.stderr).toBe(0)
   })
 
+  test('replaces the login key for the same account, and a denial keeps it', async () => {
+    // Tempo ID limits the emailed codes of one user, so this test logs in its own.
+    const own = Env.home()
+    const { account, run: first, user } = await Users.login({ fund: false, home: own })
+    const previous = first.json.accessKey.address
+    const args = ['wallet', 'keys', 'update', 'laptop', '--limit', '7:pathUSD', '--no-browser']
+    const denied = Cli.start(args, { home: own })
+    await Users.approveCode(denied, { decision: 'deny', name: 'update-login-deny', user })
+    expect((await denied.done).json).toMatchObject({ code: 'E_LOGIN_DENIED' })
+    const kept = await Cli.run(['wallet', 'keys', 'list'], { home: own })
+    expect(kept.json.keys).toMatchObject([{ address: previous, name: 'laptop' }])
+
+    const running = Cli.start(args, { home: own })
+    await Users.approveCode(running, { name: 'update-login', user })
+    const run = await running.done
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(run.json).toMatchObject({ limits: [{ limit: '7' }], name: 'laptop', previous })
+    const whoami = await Cli.run(['wallet', 'whoami'], { home: own })
+    expect(whoami.json).toMatchObject({ account })
+  })
+
   test('refuses an access key whose private key an agent elsewhere holds', async () => {
     const before = await entry('remote')
     const run = await Cli.run(['wallet', 'keys', 'update', 'remote', '--limit', '2:pathUSD'], {
@@ -393,6 +421,92 @@ describe('keys refresh', () => {
 
     const send = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], { home })
     expect(send.exitCode, send.stderr).toBe(0)
+  })
+
+  test('refuses the approval of another account, and keeps the login', async () => {
+    const before = await entry('laptop')
+    const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], { home })
+
+    await expect(
+      Users.approveCode(running, { name: 'refresh-other', user: Users.create() }),
+    ).rejects.toThrow('The terminal is asking for a different Tempo Account.')
+
+    running.kill()
+    await running.done
+    const whoami = await Cli.run(['wallet', 'whoami'], { home })
+    expect(whoami.json).toMatchObject({ account: login.account })
+    expect(await entry('laptop')).toMatchObject({ address: before.address })
+    const send = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], { home })
+    expect(send.exitCode, send.stderr).toBe(0)
+  })
+
+  test('refuses another account that Tempo ID lets approve, and keeps the login', async () => {
+    // The device page refuses other accounts, so a proxy drops the account that the grant names,
+    // and the approval of another account reaches the CLI's own check.
+    const url = Env.stack()!.TEMPO_ID_URL!
+    const revocations: number[] = []
+    const proxy = Http.createServer(async (request, response) => {
+      const body = new URLSearchParams(
+        await new Response(Readable.toWeb(request) as ReadableStream).text(),
+      )
+      const grant = body.get('key_authorization')
+      if (grant) {
+        const named = JSON.parse(Buffer.from(grant, 'base64url').toString())
+        delete named.account
+        body.set('key_authorization', Buffer.from(JSON.stringify(named)).toString('base64url'))
+      }
+      const answer = await fetch(new URL(request.url!, url), {
+        body: request.method === 'POST' ? body : null,
+        method: request.method!,
+      })
+      if (request.url === '/oauth2/revoke') revocations.push(answer.status)
+      response.writeHead(answer.status, { 'content-type': 'application/json' })
+      response.end(await answer.text())
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = proxy.address() as AddressInfo
+      // The store keeps a session for each origin of Tempo ID, so the login uses the proxy too.
+      const options = { env: { TEMPO_ID_URL: `http://127.0.0.1:${port}` }, home: Env.home() }
+      const { account, run: first } = await Users.login({ ...options, fund: false })
+      const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], options)
+      await Users.approveCode(running, { name: 'refresh-unnamed', user: Users.create() })
+      const run = await running.done
+
+      expect(run.exitCode, run.stdout + run.stderr).toBe(2)
+      expect(run.json).toMatchObject({ code: 'E_USAGE' })
+      expect(run.json.message).toContain(`not for ${account}, the account of this login.`)
+      expect(run.json.cta.commands[0].command).toBe('tempo wallet login --force --network local')
+      // The CLI exits only after Tempo ID revokes the refresh token of the refused approval.
+      expect(revocations).toEqual([200])
+      const whoami = await Cli.run(['wallet', 'whoami'], options)
+      expect(whoami.json).toMatchObject({
+        account,
+        key: { address: first.json.accessKey.address, name: 'laptop' },
+      })
+    } finally {
+      proxy.close()
+    }
+  })
+
+  test("keeps the session's account when the saved login key names another account", async () => {
+    // Another Tempo CLI can replace the session in the store, and leave this CLI's login key there.
+    const own = Env.home()
+    const { account, user } = await Users.login({ fund: false, home: own })
+    const file = Path.join(own, 'id', 'store.local.json')
+    const store = JSON.parse(Fs.readFileSync(file, 'utf8'))
+    store['tempo-wallet:keys'].value[0].account = recipient
+    Fs.writeFileSync(file, JSON.stringify(store))
+
+    const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], { home: own })
+    await Users.approveCode(running, { name: 'refresh-stale', user })
+    const run = await running.done
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    const whoami = await Cli.run(['wallet', 'whoami'], { home: own })
+    expect(whoami.json).toMatchObject({ account, key: { address: run.json.address } })
+    const saved = JSON.parse(Fs.readFileSync(file, 'utf8'))['tempo-wallet:keys'].value
+    expect(saved).toMatchObject([{ account, address: run.json.address, kind: 'login' }])
   })
 })
 

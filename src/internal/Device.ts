@@ -159,9 +159,9 @@ export type AccessKey = {
 /**
  * Replaces the access key `entry` with a new one of the same name, approved on the device page,
  * with `limits` (default: the limits of `entry`) and `expiry`. The login key renews through a new
- * login. Writes the new access key to the store, and drops the private key of the old one, so it
- * never signs again from this machine. An access key without known limits cannot be replaced because
- * Tempo ID grants no access key without limits. Returns the new entry.
+ * login of the session's account. Writes the new access key to the store, and drops the private key
+ * of the old one, so it never signs again from this machine. An access key without known limits
+ * cannot be replaced because Tempo ID grants no access key without limits. Returns the new entry.
  */
 export async function replace(context: Context.Context, options: replace.Options) {
   const { entry } = options
@@ -183,6 +183,7 @@ export async function replace(context: Context.Context, options: replace.Options
 
   if (entry.kind === 'login') {
     const result = await Login.run(context, {
+      account: options.account,
       expiry: options.expiry,
       limits,
       name: entry.name,
@@ -229,6 +230,11 @@ export async function replace(context: Context.Context, options: replace.Options
 
 export declare namespace replace {
   type Options = {
+    /**
+     * The session's Tempo Account, which the login key's replacement keeps. The login entry can name
+     * another account, such as after another Tempo CLI replaced the session in the same store.
+     */
+    account: `0x${string}`
     /** The access key to replace. */
     entry: Keys.Entry
     /** When the new access key expires. Defaults to `Authorization.defaultExpiry`. */

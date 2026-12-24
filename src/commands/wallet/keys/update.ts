@@ -40,7 +40,7 @@ export default Cli.command({
   async run(c) {
     const onCode = Login.onCode({ browser: c.options.browser })
     const context = Context.from(c, { onCode })
-    await Context.session(context)
+    const session = await Context.session(context)
     const accounts = await context.accounts()
     const entry = await Keys.get(accounts.config.store as never, { name: c.args.name })
 
@@ -55,6 +55,7 @@ export default Cli.command({
       .map((limit) => `${limit.limit}:${limit.token}${limit.period ? `/${limit.period}` : ''}`)
 
     const result = await Device.replace(context, {
+      account: Context.account(session),
       entry,
       expiry: c.options.expiry,
       limits: [...kept, ...updates.map((update) => update.value)],
