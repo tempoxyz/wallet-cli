@@ -314,25 +314,25 @@ describe('keys update', () => {
   })
 
   test('replaces the login key for the same account, and a denial keeps it', async () => {
-    const before = await entry('laptop')
-    const args = ['wallet', 'keys', 'update', 'laptop', '--limit', '100:pathUSD', '--no-browser']
-    const denied = Cli.start(args, { home })
-    await Users.approveCode(denied, {
-      decision: 'deny',
-      name: 'update-login-deny',
-      user: login.user,
-    })
+    // Tempo ID limits the emailed codes of one user, so this test logs in its own.
+    const own = Env.home()
+    const { account, run: first, user } = await Users.login({ fund: false, home: own })
+    const previous = first.json.accessKey.address
+    const args = ['wallet', 'keys', 'update', 'laptop', '--limit', '7:pathUSD', '--no-browser']
+    const denied = Cli.start(args, { home: own })
+    await Users.approveCode(denied, { decision: 'deny', name: 'update-login-deny', user })
     expect((await denied.done).json).toMatchObject({ code: 'E_LOGIN_DENIED' })
-    expect(await entry('laptop')).toMatchObject({ address: before.address })
+    const kept = await Cli.run(['wallet', 'keys', 'list'], { home: own })
+    expect(kept.json.keys).toMatchObject([{ address: previous, name: 'laptop' }])
 
-    const running = Cli.start(args, { home })
-    await Users.approveCode(running, { name: 'update-login', user: login.user })
+    const running = Cli.start(args, { home: own })
+    await Users.approveCode(running, { name: 'update-login', user })
     const run = await running.done
 
     expect(run.exitCode, run.stdout + run.stderr).toBe(0)
-    expect(run.json).toMatchObject({ name: 'laptop', previous: before.address })
-    const whoami = await Cli.run(['wallet', 'whoami'], { home })
-    expect(whoami.json).toMatchObject({ account: login.account })
+    expect(run.json).toMatchObject({ limits: [{ limit: '7' }], name: 'laptop', previous })
+    const whoami = await Cli.run(['wallet', 'whoami'], { home: own })
+    expect(whoami.json).toMatchObject({ account })
   })
 
   test('refuses an access key whose private key an agent elsewhere holds', async () => {

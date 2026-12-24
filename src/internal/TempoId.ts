@@ -9,7 +9,7 @@ import * as Path from 'node:path'
 
 import * as Config from './Config.ts'
 import * as Errors from './Errors.ts'
-import type * as Network from './Network.ts'
+import * as Network from './Network.ts'
 
 /** The device app that the CLI signs in as. `TEMPO_CLIENT_ID` replaces it, such as for a test app. */
 export const clientId = 'tempo-cli'
@@ -97,11 +97,12 @@ export async function create(options: create.Options) {
                 // No store holds the refused session. The SDK revokes its refresh token in the
                 // background, which an exit of the CLI can cut short.
                 context.session.discard(session)
+                const login = Network.command(network, 'login --force')
                 return await change.fail(
                   Errors.usage(
-                    `The approval is for ${session.accessKey.account}, not for ${options.account}, the account of this login. The login key stays the same. Approve with the same account, or run \`tempo wallet login --force\` to change it.`,
+                    `The approval is for ${session.accessKey.account}, not for ${options.account}, the account of this login. The login key stays the same. Approve with the same account, or run \`tempo wallet ${login}\` to change it.`,
                     {
-                      cta: [{ command: 'login --force', description: 'Log in to another account' }],
+                      cta: [{ command: login, description: 'Log in to another account' }],
                     },
                   ),
                 )

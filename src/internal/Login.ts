@@ -225,7 +225,13 @@ async function requestFor(accounts: TempoId.Instance, options: requestFor.Option
 
   // The store holds plain data, so the session leaves out the SDK's signer.
   const { signer: _signer, ...session } = authorization
-  const { account, chainId, keyAuthorization, lifetime } = session.accessKey
+  const { account, chainId, keyAuthorization } = session.accessKey
+  // The SDK returns no lifetime for a grant that expires earlier than requested. A renewal requests
+  // the lifetime again, so it counts from the granted expiry, as in the SDK's own sign-in.
+  const { expiresAt } = Authorization.read(keyAuthorization)
+  const lifetime =
+    session.accessKey.lifetime ??
+    (expiresAt ? Math.floor((expiresAt - Date.now()) / 1000) : undefined)
   // The SDK returns no private key for an access key that the caller supplies.
   return { ...session, accessKey: { account, chainId, keyAuthorization, lifetime, privateKey } }
 }
