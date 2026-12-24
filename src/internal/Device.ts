@@ -159,9 +159,9 @@ export type AccessKey = {
 /**
  * Replaces the access key `entry` with a new one of the same name, approved on the device page,
  * with `limits` (default: the limits of `entry`) and `expiry`. The login key renews through a new
- * login. Writes the new access key to the store, and drops the private key of the old one, so it
- * never signs again from this machine. An access key without known limits cannot be replaced because
- * Tempo ID grants no access key without limits. Returns the new entry.
+ * login of the same account. Writes the new access key to the store, and drops the private key of the
+ * old one, so it never signs again from this machine. An access key without known limits cannot be
+ * replaced because Tempo ID grants no access key without limits. Returns the new entry.
  */
 export async function replace(context: Context.Context, options: replace.Options) {
   const { entry } = options
@@ -183,6 +183,7 @@ export async function replace(context: Context.Context, options: replace.Options
 
   if (entry.kind === 'login') {
     const result = await Login.run(context, {
+      account: entry.account,
       expiry: options.expiry,
       limits,
       name: entry.name,

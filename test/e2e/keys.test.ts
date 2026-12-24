@@ -313,6 +313,28 @@ describe('keys update', () => {
     expect(send.exitCode, send.stdout + send.stderr).toBe(0)
   })
 
+  test('replaces the login key for the same account, and a denial keeps it', async () => {
+    const before = await entry('laptop')
+    const args = ['wallet', 'keys', 'update', 'laptop', '--limit', '100:pathUSD', '--no-browser']
+    const denied = Cli.start(args, { home })
+    await Users.approveCode(denied, {
+      decision: 'deny',
+      name: 'update-login-deny',
+      user: login.user,
+    })
+    expect((await denied.done).json).toMatchObject({ code: 'E_LOGIN_DENIED' })
+    expect(await entry('laptop')).toMatchObject({ address: before.address })
+
+    const running = Cli.start(args, { home })
+    await Users.approveCode(running, { name: 'update-login', user: login.user })
+    const run = await running.done
+
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0)
+    expect(run.json).toMatchObject({ name: 'laptop', previous: before.address })
+    const whoami = await Cli.run(['wallet', 'whoami'], { home })
+    expect(whoami.json).toMatchObject({ account: login.account })
+  })
+
   test('refuses an access key whose private key an agent elsewhere holds', async () => {
     const before = await entry('remote')
     const run = await Cli.run(['wallet', 'keys', 'update', 'remote', '--limit', '2:pathUSD'], {
@@ -391,6 +413,23 @@ describe('keys refresh', () => {
     expect(run.json.address).not.toBe(before.address)
     expect((await entry('laptop')).address).toBe(run.json.address)
 
+    const send = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], { home })
+    expect(send.exitCode, send.stderr).toBe(0)
+  })
+
+  test('refuses the approval of another account, and keeps the login', async () => {
+    const before = await entry('laptop')
+    const running = Cli.start(['wallet', 'keys', 'refresh', '--no-browser'], { home })
+
+    await expect(
+      Users.approveCode(running, { name: 'refresh-other', user: Users.create() }),
+    ).rejects.toThrow('The terminal is asking for a different Tempo Account.')
+
+    running.kill()
+    await running.done
+    const whoami = await Cli.run(['wallet', 'whoami'], { home })
+    expect(whoami.json).toMatchObject({ account: login.account })
+    expect(await entry('laptop')).toMatchObject({ address: before.address })
     const send = await Cli.run(['wallet', 'send', '1', 'pathUSD', recipient, '--yes'], { home })
     expect(send.exitCode, send.stderr).toBe(0)
   })
