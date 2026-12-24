@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6 (2026-12-24)
+
+### Patch Changes
+
+- Fixed `tempo wallet keys refresh` and `tempo wallet keys update` to keep the login's Tempo Account when they replace the login key, and to keep the session when another account approves.
+- Fixed the standalone binary to send each paid request on a new connection, so a dropped connection never receives the payment credential twice.
+
 ## 1.0.5 (2026-12-14)
 
 ### Patch Changes
