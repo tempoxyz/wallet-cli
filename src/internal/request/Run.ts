@@ -193,6 +193,20 @@ export async function execute(options: execute.Options) {
       ? (await Tokens.resolve(network, flags.paymentToken)).address
       : undefined
   const listed = await Tokens.list(network.chainId)
+  const privateKey = flags.privateKey
+    ? { source: 'flag' as const, value: flags.privateKey }
+    : env.TEMPO_PRIVATE_KEY
+      ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
+      : undefined
+  // Without a login, the unsecured wallet pays, which opens no channel. A session that ended fails
+  // at the payer.
+  const sessions =
+    flags.paymentIntent !== 'auto' ||
+    Boolean(privateKey) ||
+    (await Context.optional(context).then(
+      (current) => Boolean(current),
+      () => true,
+    ))
   const offer = Offers.select(offers, {
     allowed: listed
       .filter((entry) => entry.currency === 'USD' || entry.symbol === 'MACH')
@@ -200,6 +214,7 @@ export async function execute(options: execute.Options) {
     chainId: network.chainId,
     intent: flags.paymentIntent,
     network: network.name,
+    sessions,
     token,
   })
   selected = offer
@@ -207,16 +222,13 @@ export async function execute(options: execute.Options) {
   const capRaw = Tokens.parse(cap.value)
   const amount = Offers.amount(offer)
   const origin = new URL(url).origin
-  const privateKey = flags.privateKey
-    ? { source: 'flag' as const, value: flags.privateKey }
-    : env.TEMPO_PRIVATE_KEY
-      ? { source: 'env' as const, value: env.TEMPO_PRIVATE_KEY }
-      : undefined
 
   replay = first
 
   if (flags.dryRun) {
-    const payer = await Pay.payer(context, { mpp: { fetch }, privateKey }).catch(() => undefined)
+    const payer = await Pay.payer(context, { create: false, mpp: { fetch }, privateKey }).catch(
+      () => undefined,
+    )
     const reused =
       offer.intent === 'session'
         ? Pay.reusable(env, { chainId: network.chainId, offer, origin, signer: payer?.signer })
@@ -391,11 +403,11 @@ export async function execute(options: execute.Options) {
           source: flags.privateKey ? 'flag' : 'env',
         } as const
       }
-      const current = await Context.session(context)
+      const holder = await Context.holder(context, { create })
       const store = (await context.accounts()).config.store as Parameters<
         typeof RemotePayer.load
       >[0]
-      const options = { account: Context.account(current), env }
+      const options = { account: holder.account, env }
       const found = create
         ? await RemotePayer.ensure(store, options)
         : await RemotePayer.load(store, options)

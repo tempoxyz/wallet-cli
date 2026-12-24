@@ -11,7 +11,15 @@ import * as Process from '../../internal/Process.ts'
 
 export default Cli.command({
   description: "Show the Tempo Account's address.",
-  mcp: { annotations: { idempotentHint: true, openWorldHint: false, readOnlyHint: true } },
+  // Without a login, the first call creates the unsecured wallet and writes its key.
+  mcp: {
+    annotations: {
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+      readOnlyHint: false,
+    },
+  },
   options: z.object({
     qr: z.boolean().default(false).describe('Draw a QR code of the address on stderr'),
   }),
@@ -19,7 +27,7 @@ export default Cli.command({
   render: Human.render,
   async run(c) {
     const context = Context.from(c)
-    const address = Context.account(await Context.session(context))
+    const { account: address } = await Context.holder(context)
     if (c.options.qr) {
       const { default: encode } = await import('qr')
       Process.progress(encode(address, 'term'))

@@ -24,6 +24,8 @@ license: MIT OR Apache-2.0
 
 Do not repeat a login without the user's consent. If `login status` fails with retryable `E_POLL_TIMEOUT`, run it again.
 
+Without a login, `address`, `receive`, `fund`, `send`, `swap`, and `tempo request` charges use an unsecured wallet, which the first of them creates: its key lives only on this machine, and `whoami` returns `unsecured: true`. A later `login` claims it, so the account keeps its address and funds. MPP sessions need a login.
+
 ## Access Keys
 
 Every access key has a name. `login --name <name>` names the first one. Give each agent its own access key with its own limits:

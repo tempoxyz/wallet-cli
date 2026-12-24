@@ -39,6 +39,20 @@ tempo request https://example.mpp.tempo.xyz/v1/resource
 
 `login` shows a code to confirm on Tempo ID's device page, and approves the first access key of this machine. Name it with `--name`, and set its limits with `--limit 50:USDC.e/1d`.
 
+## Unsecured Wallet
+
+Without a login, the first command that needs an account (`address`, `receive`, `fund`, `send`, `swap`, or a paid `tempo request`) creates an unsecured wallet: a Tempo Account whose only owner is a key on this machine. It receives, sends, and pays MPP charges at once, with no passkey and no browser:
+
+```sh
+tempo wallet address
+tempo wallet fund
+tempo request https://example.mpp.tempo.xyz/v1/resource
+```
+
+The key lives only in `~/.tempo/id/`, and `~/.tempo/id/wallets.json` keeps a backup of it. Losing both loses what the wallet holds. `tempo wallet whoami` and `tempo wallet doctor` say when the wallet is unsecured. MPP sessions need a login.
+
+`tempo wallet login` claims the wallet: once you approve on Tempo ID, your passkey becomes the account's owner, and the key becomes the login's access key, with the limits of `--limit`. The account keeps its address and its funds.
+
 ## Access Keys
 
 Every access key has a name and its own limits. Give each agent its own access key, so its spend shows apart:
@@ -107,4 +121,4 @@ pnpm binary           # builds tempo-wallet-<os>-<arch> and tempo-request-<os>-<
 
 ## Security
 
-Report vulnerabilities to `security@tempo.xyz`, not in public issues. `~/.tempo/id/` holds the session, the access keys, and the remote payers' backup. Do not commit it.
+Report vulnerabilities to `security@tempo.xyz`, not in public issues. `~/.tempo/id/` holds the session, the access keys, the unsecured wallet's key and its backup, and the remote payers' backup. Do not commit it.

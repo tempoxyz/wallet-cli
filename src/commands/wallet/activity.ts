@@ -163,7 +163,7 @@ export default Cli.command({
   },
   async run(c) {
     const context = Context.from(c)
-    const account = Context.account(await Context.session(context))
+    const { account } = await Context.holder(context, { create: false })
     const accounts = await context.accounts()
     const store = accounts.config.store as never
     const entries = await Keys.list(store)

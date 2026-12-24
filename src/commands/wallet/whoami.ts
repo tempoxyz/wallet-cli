@@ -14,6 +14,7 @@ import * as RemotePayer from '../../internal/RemotePayer.ts'
 import * as Render from '../../internal/Render.ts'
 import * as Rpc from '../../internal/Rpc.ts'
 import * as Tokens from '../../internal/Tokens.ts'
+import * as Wallet from '../../internal/Wallet.ts'
 
 export default Cli.command({
   description: 'Show who you are: the user, the Tempo Account, its access keys, and its balances.',
@@ -42,7 +43,7 @@ export default Cli.command({
           .describe('Whether the chain registered the access key. Null when the read failed'),
       })
       .nullable()
-      .describe('The access key that signs'),
+      .describe("The access key that signs, or an unsecured wallet's owner key"),
     keys: z.number().describe('How many named access keys the store holds'),
     network: z.string(),
     ready: z.boolean().describe('Whether the access key can sign and the balance read succeeded'),
@@ -58,6 +59,11 @@ export default Cli.command({
       })
       .nullable()
       .describe('The account that pays on EVM chains, or null before the first EVM payment'),
+    unsecured: z
+      .boolean()
+      .describe(
+        'Whether the account is an unsecured wallet, whose owner key lives only on this machine until `login` claims it',
+      ),
   }),
   render(data) {
     const { key, remotePayer } = data
@@ -78,6 +84,15 @@ export default Cli.command({
       Render.fields([
         ['Email', data.email],
         ['Account', data.account],
+        [
+          'Owner',
+          data.unsecured
+            ? Render.paint(
+                'yellow',
+                'a key on this machine only. Run tempo wallet login to secure it',
+              )
+            : null,
+        ],
         ['Network', data.network],
         [
           'Access key',
@@ -100,12 +115,15 @@ export default Cli.command({
   },
   async run(c) {
     const context = Context.from(c)
-    const session = await Context.session(context)
-    const account = Context.account(session)
+    // Without a session, the unsecured wallet answers, if one exists. `whoami` creates none.
+    const holder = await Context.holder(context, { create: false })
+    const { account, session, wallet } = holder
     const accounts = await context.accounts()
     const store = accounts.config.store as never
     const entries = await Keys.list(store)
-    const signer = await Context.signer(context).catch(() => undefined)
+    const signer = wallet
+      ? undefined
+      : await Context.signer(context, { create: false }).catch(() => undefined)
     const entry = signer ? entries.find((entry) => entry.address === signer.address) : undefined
 
     const [tokens, primary, payer, destinations] = await Promise.all([
@@ -133,7 +151,7 @@ export default Cli.command({
     ])
 
     const expired = Boolean(entry?.expiresAt && entry.expiresAt <= Date.now())
-    return {
+    const result = {
       account,
       balances: (balances ?? [])
         .filter((balance) => balance.amount > 0n || balance.address === primary.address)
@@ -142,9 +160,16 @@ export default Cli.command({
           symbol: balance.symbol ?? null,
           token: balance.address,
         })),
-      email: session.user?.email ?? null,
-      key:
-        signer && entry
+      email: session?.user?.email ?? null,
+      key: wallet
+        ? {
+            address: wallet.key.address,
+            expiresAt: null,
+            limits: [],
+            name: Wallet.name,
+            published: null,
+          }
+        : signer && entry
           ? {
               address: signer.address,
               expiresAt: Authorization.iso(entry.expiresAt),
@@ -171,7 +196,10 @@ export default Cli.command({
       keys: entries.length,
       network: context.network.name,
       // A failed chain read leaves the revoked state unknown, so the access key is not ready.
-      ready: Boolean(signer) && !expired && state?.revoked === false && balances !== undefined,
+      // An unsecured wallet's owner key signs with no access key, so only the balance read counts.
+      ready: wallet
+        ? balances !== undefined
+        : Boolean(signer) && !expired && state?.revoked === false && balances !== undefined,
       remotePayer: payer
         ? {
             address: payer.address,
@@ -184,6 +212,17 @@ export default Cli.command({
             }),
           }
         : null,
+      unsecured: Boolean(wallet),
     }
+    return c.ok(
+      result,
+      wallet
+        ? {
+            cta: {
+              commands: [{ command: 'login', description: 'Secure the wallet with a passkey' }],
+            },
+          }
+        : undefined,
+    )
   },
 })

@@ -35,7 +35,15 @@ export default Cli.command({
       options: { fromBlock: 1200, memo: '0x…', wait: true },
     },
   ],
-  mcp: { annotations: { idempotentHint: false, openWorldHint: true, readOnlyHint: true } },
+  // Without a login, the first call creates the unsecured wallet and writes its key.
+  mcp: {
+    annotations: {
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+      readOnlyHint: false,
+    },
+  },
   options: z.object({
     fromBlock: z.coerce
       .number()
@@ -95,7 +103,7 @@ export default Cli.command({
   },
   async run(c) {
     const context = Context.from(c)
-    const address = Context.account(await Context.session(context))
+    const { account: address } = await Context.holder(context)
     const token = c.args.token
       ? await Tokens.resolve(context.network, c.args.token)
       : await Tokens.primary(context.network)
