@@ -231,7 +231,7 @@ async function requestFor(accounts: TempoId.Instance, options: requestFor.Option
   const { expiresAt } = Authorization.read(keyAuthorization)
   const lifetime =
     session.accessKey.lifetime ??
-    (expiresAt ? Math.floor((expiresAt - Date.now()) / 1000) : undefined)
+    (expiresAt ? expiresAt / 1000 - Math.floor(Date.now() / 1000) : undefined)
   // The SDK returns no private key for an access key that the caller supplies.
   return { ...session, accessKey: { account, chainId, keyAuthorization, lifetime, privateKey } }
 }
