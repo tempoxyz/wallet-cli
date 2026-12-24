@@ -6,6 +6,7 @@
  * @module
  */
 import * as Path from 'node:path'
+import * as Timers from 'node:timers/promises'
 
 import * as Config from './Config.ts'
 import * as Errors from './Errors.ts'
@@ -95,8 +96,11 @@ export async function create(options: create.Options) {
               const session = await options.request().catch(change.fail)
               if (session.accessKey.account.toLowerCase() !== options.account.toLowerCase()) {
                 // No store holds the refused session. The SDK revokes its refresh token in the
-                // background, which an exit of the CLI can cut short.
+                // background, under the session's lock. The CLI exits after this refusal, so a run
+                // that takes the lock after the revocation waits for it.
                 context.session.discard(session)
+                await Timers.setImmediate()
+                await context.session.exclusive(async () => undefined)
                 const login = Network.command(network, 'login --force')
                 return await change.fail(
                   Errors.usage(

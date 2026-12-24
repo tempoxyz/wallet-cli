@@ -444,6 +444,7 @@ describe('keys refresh', () => {
     // The device page refuses other accounts, so a proxy drops the account that the grant names,
     // and the approval of another account reaches the CLI's own check.
     const url = Env.stack()!.TEMPO_ID_URL!
+    const revocations: number[] = []
     const proxy = Http.createServer(async (request, response) => {
       const body = new URLSearchParams(
         await new Response(Readable.toWeb(request) as ReadableStream).text(),
@@ -458,6 +459,7 @@ describe('keys refresh', () => {
         body: request.method === 'POST' ? body : null,
         method: request.method!,
       })
+      if (request.url === '/oauth2/revoke') revocations.push(answer.status)
       response.writeHead(answer.status, { 'content-type': 'application/json' })
       response.end(await answer.text())
     })
@@ -475,6 +477,8 @@ describe('keys refresh', () => {
       expect(run.json).toMatchObject({ code: 'E_USAGE' })
       expect(run.json.message).toContain(`not for ${account}, the account of this login.`)
       expect(run.json.cta.commands[0].command).toBe('tempo wallet login --force --network local')
+      // The CLI exits only after Tempo ID revokes the refresh token of the refused approval.
+      expect(revocations).toEqual([200])
       const whoami = await Cli.run(['wallet', 'whoami'], options)
       expect(whoami.json).toMatchObject({
         account,
