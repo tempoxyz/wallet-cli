@@ -25,7 +25,7 @@ Install the Tempo launcher, which runs `tempo wallet` and `tempo request`:
 curl -fsSL https://tempo.com/install | bash
 ```
 
-Each commit on `main` publishes its binaries to the [preview](https://github.com/tempoxyz/wallet-cli/releases/tag/preview) prerelease. To try one, download the binary of your platform, such as `tempo-wallet-darwin-arm64`, and run it in place of `tempo wallet`.
+Open the latest [Preview run](https://github.com/tempoxyz/wallet-cli/actions/workflows/preview.yml?query=branch%3Amain) that has a download link in its summary. Follow that link to the prerelease. To try one, download the binary of your platform, such as `tempo-wallet-darwin-arm64`, and run it in place of `tempo wallet`.
 
 ## Quick Start
 
