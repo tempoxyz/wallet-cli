@@ -167,7 +167,8 @@ A proof shows that a feature works, so a reader does not need to run it.
 
 - Pin every dependency in the `pnpm-workspace.yaml` catalog, and reference it as `catalog:`.
 - zile builds the package. Vite+ runs oxfmt, oxlint, and Vitest from `vite.config.ts`. Prettier is banned.
-- `pnpm binary` builds the standalone binaries with Bun, named `tempo-wallet-<target>` and `tempo-request-<target>`, which the launcher downloads.
+- `pnpm binary` builds the standalone binaries with Bun, named `tempo-wallet-<target>` and `tempo-request-<target>`, which the launcher downloads. Bun compiles the host target ahead of time and gives other targets bytecode, so each release target builds on its own runner.
+- CI runs the end-to-end suite against the source and against the binaries.
 
 | Command            | Description                                                      |
 | ------------------ | ---------------------------------------------------------------- |
